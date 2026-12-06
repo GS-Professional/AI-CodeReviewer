@@ -17,7 +17,7 @@ class Tests(unittest.TestCase):
         item = dict(path="a.py", line=2, category="correctness", severity="high", message="Bug", evidence="bad")
         report = review([change], Fake(json.dumps([item])))
         self.assertTrue(report["complete"])
-        self.assertEqual(report["findings"], [item])
+        self.assertEqual(report["findings"], [dict(item, side="RIGHT")])
 
     def test_invalid_location(self):
         change = Change("a.py", "+bad", frozenset({2}), True)

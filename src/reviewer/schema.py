@@ -1,6 +1,5 @@
 """Strict review output contract."""
 from dataclasses import dataclass
-from typing import Literal
 
 @dataclass(frozen=True)
 class Finding:
@@ -10,10 +9,11 @@ class Finding:
     severity: str
     message: str
     evidence: str
+    side: str = "RIGHT"
 
     @classmethod
     def parse(cls, data: dict) -> "Finding":
-        if not isinstance(data, dict) or set(data) != set(cls.__dataclass_fields__):
+        if not isinstance(data, dict) or set(data) not in (set(cls.__dataclass_fields__), set(cls.__dataclass_fields__) - {"side"}):
             raise ValueError("Unexpected finding fields")
         if type(data["line"]) is not int or data["line"] < 1:
             raise ValueError("Invalid line")
@@ -24,4 +24,6 @@ class Finding:
             raise ValueError("Invalid category")
         if data["severity"] not in {"low", "medium", "high", "critical"}:
             raise ValueError("Invalid severity")
+        if data.get("side", "RIGHT") not in ("LEFT", "RIGHT"):
+            raise ValueError("Invalid side")
         return cls(**data)

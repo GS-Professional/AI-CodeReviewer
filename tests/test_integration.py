@@ -39,7 +39,8 @@ class RepositoryTests(unittest.TestCase):
     def test_real_git(self):
         by = {c.path: c for c in changes(self.repo, self.base, self.head)}
         self.assertEqual(by["a[1].py"].added_lines, {1})
-        self.assertEqual(by["deleted.txt"].skip_reason, "no_added_lines")
+        self.assertTrue(by["deleted.txt"].reviewable)
+        self.assertEqual(by["deleted.txt"].deleted_lines, {1})
         self.assertEqual(by["binary.dat"].skip_reason, "binary")
         self.assertEqual(changes(self.repo, self.head, self.head), [])
 

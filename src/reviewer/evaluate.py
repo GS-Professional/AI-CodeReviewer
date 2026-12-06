@@ -27,11 +27,15 @@ def evaluate(cases, repositories: Path, model, max_chars=24000):
             raise ValueError("Use immutable commit SHAs")
         if revision(repo, base) != base or revision(repo, head) != head:
             raise ValueError("Commit mismatch")
-        expected = {(item["path"], item["line"]) for item in case["expected"]}
-        if any(not isinstance(path, str) or type(line) is not int or line < 1 for path, line in expected):
+        expected = {(item["path"], item.get("side", "RIGHT"), item["line"]) for item in case["expected"]}
+        if any(not isinstance(path, str) or type(line) is not int or line < 1 or side not in ("LEFT", "RIGHT") for path, side, line in expected):
             raise ValueError("Invalid expected location")
-        report = review(changes(repo, base, head), model, max_chars)
-        predicted = {(item["path"], item["line"]) for item in report["findings"]}
+        diff = changes(repo, base, head)
+        anchors = {(c.path, side, line) for c in diff for side, lines in (("RIGHT", c.added_lines), ("LEFT", c.deleted_lines)) for line in lines}
+        if not expected <= anchors:
+            raise ValueError("Ground truth outside changed lines: " + ident)
+        report = review(diff, model, max_chars)
+        predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
         rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
     if not rows:
         raise ValueError("Empty benchmark")
