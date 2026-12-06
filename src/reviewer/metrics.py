@@ -1,5 +1,5 @@
 """Exact localization benchmark baseline; not semantic adjudication."""
-def score(expected: set[tuple[str, int]], predicted: set[tuple[str, int]]) -> dict:
+def score(expected: set[tuple], predicted: set[tuple[str, int]]) -> dict:
     tp = len(expected & predicted)
     fp = len(predicted - expected)
     fn = len(expected - predicted)
