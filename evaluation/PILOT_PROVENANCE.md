@@ -1,6 +1,6 @@
 # Historical pilot (development only)
 
-These two cases are hand-inspected from public GitHub commit patches. They have not been checked out or executed locally. They are not a representative test set or independently adjudicated.
+These four cases are hand-inspected from public GitHub commit patches. They have not been checked out or executed locally. They are not a representative test set or independently adjudicated.
 
 ## itsdangerous-py3-compression
 - Upstream: https://github.com/pallets/itsdangerous
@@ -14,6 +14,16 @@ These two cases are hand-inspected from public GitHub commit patches. They have 
 - Change: https://github.com/pallets/itsdangerous/commit/f8f1b8c9620db963bc286b2281c6c0fb8a4bddb7
 - One README link typo correction, no executable code changed. No expected introduced defect. This is a narrow documentation negative control, not a clean executable-code benchmark.
 
-## Reproduce
+## itsdangerous-default-salt-assignment
+- Change: https://github.com/pallets/itsdangerous/commit/c609bd4d5ef2d224a72f5cc17d50578efbe29e9d
+- Later correction: https://github.com/pallets/itsdangerous/commit/8ce5ea36aea7096849eaa892bfc87b7f35087c12
+- Label: missing-assignment, RIGHT itsdangerous.py:592.
+- Rationale: the introduced method contains an identity comparison where the default value needs to be assigned. The later fix replaces the comparison with assignment. The introduced line and later correction were both inspected.
+- Scope: a genuine newly added defective statement. Other defects in the same change may remain unlabeled.
 
-Clone the public repository into repos/itsdangerous (full history; do not run upstream code). Run the preflight command in README. The manifest pins both base/head pairs. The future fix and this provenance file must never be passed into the reviewer. Both cases are development data, not held-out data. The use of one project and a documentation-only control prevents general conclusions. Expand to manually verified bug introductions and clean executable code across multiple repositories before publishing quality metrics.
+## click-local-variable-rename-control
+- Change: https://github.com/pallets/click/commit/634549fc180a4c7655eafedce5b84a9b140b0a35
+- The entire single-file patch was inspected. It consistently renames a local variable in four methods, without changing control flow or expressions other than the name. No expected introduced defect. This is a manually inspected executable-code control, not a formal proof of behavioral equivalence or an independently executed regression test.
+
+## Reproduce
+Clone full public histories into repos/itsdangerous and repos/click (no checkout required; do not run upstream code). Run preflight as described in README. CI also performs this check. Never pass future fixes or this provenance file to the reviewer. All cases are development data, not held-out data. These four cases from two repositories are far too few for general conclusions; the dataset is not independently adjudicated.

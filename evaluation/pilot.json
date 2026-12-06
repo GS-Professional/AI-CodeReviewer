@@ -19,5 +19,26 @@
     "base": "84e75ea940967545b0eb932f742754a160fd6cb1",
     "head": "f8f1b8c9620db963bc286b2281c6c0fb8a4bddb7",
     "expected": []
+  },
+  {
+    "id": "itsdangerous-default-salt-assignment",
+    "repository": "itsdangerous",
+    "base": "ba57cfdfaeb1ffd29ab4f0753030e440027d6845",
+    "head": "c609bd4d5ef2d224a72f5cc17d50578efbe29e9d",
+    "expected": [
+      {
+        "path": "itsdangerous.py",
+        "side": "RIGHT",
+        "line": 592,
+        "defect_id": "missing-assignment"
+      }
+    ]
+  },
+  {
+    "id": "click-local-variable-rename-control",
+    "repository": "click",
+    "base": "c442c05c315e61b38932e6d25a4e12dfc533882e",
+    "head": "634549fc180a4c7655eafedce5b84a9b140b0a35",
+    "expected": []
   }
 ]
