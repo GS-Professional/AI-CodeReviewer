@@ -1,5 +1,17 @@
 # AI-CodeReviewer
 
-An evaluation-driven, repository-aware AI code review system. Development begins with a reproducible diff-only baseline; repository context, agent orchestration, verification, and GitHub integration will be evaluated incrementally.
+Evaluation-driven AI code review. Phase 1 is a diff-only baseline, not a production reviewer.
 
-Implementation is in progress. No benchmark performance claims have been established.
+## Quick start
+
+Requires Python 3.11+ and Git.
+
+```sh
+python -m pip install -e .
+python -m unittest discover -s tests -v
+ai-review BASE HEAD --repo /path/to/repo --endpoint http://localhost:11434/v1/chat/completions --model YOUR_MODEL --allow-send-code
+```
+
+For an approved remote OpenAI-compatible endpoint, set REVIEW_API_KEY in your environment. Do not send private code or secrets without authorization. The command emits JSON and returns exit code 2 when any file was skipped or failed. It never publishes comments or executes reviewed code.
+
+See [architecture](docs/ARCHITECTURE.md) and [evaluation](evaluation/README.md). No live-model benchmark results yet.
