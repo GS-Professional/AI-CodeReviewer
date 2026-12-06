@@ -7,6 +7,7 @@ from .diff import revision, changes
 from .baseline import review
 from .model import HTTPModel
 from .metrics import score
+from .identity import fingerprint
 
 def prepare(cases, repositories: Path):
     if not isinstance(cases, list) or not cases:
@@ -49,7 +50,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000):
     if not rows:
         raise ValueError("Empty benchmark")
     tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
-    return {"cases": rows, "complete_cases": sum(row["complete"] for row in rows),
+    return {"manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
             "micro": {"tp": tp, "fp": fp, "fn": fn,
                       "precision": tp/(tp+fp) if tp+fp else None,
                       "recall": tp/(tp+fn) if tp+fn else None,
@@ -69,7 +70,7 @@ def main():
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)
-        print(json.dumps({"validated_cases": [case["id"] for case, _, _ in prepared]}, indent=2))
+        print(json.dumps({"manifest_sha256": fingerprint(cases), "validated_cases": [case["id"] for case, _, _ in prepared]}, indent=2))
         return 0
     if not (a.endpoint and a.model and a.allow_send_code):
         p.error("Live evaluation requires --endpoint, --model and --allow-send-code")

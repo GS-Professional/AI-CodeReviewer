@@ -2,6 +2,13 @@
 import argparse
 import json
 from pathlib import Path
+from .identity import fingerprint
+
+def judgment_template(report):
+    return {"report_sha256": fingerprint(report), "judgments": [
+        {"case_id": row["id"], "finding_index": i, "status": "", "defect_id": None, "rationale": ""}
+        for row in report["cases"] for i, _ in enumerate(row["findings"])
+    ]}
 
 def adjudicate(manifest, report, judgments):
     """Require a judgment for each emitted finding; count known defects once.
@@ -11,6 +18,10 @@ def adjudicate(manifest, report, judgments):
     defects, not just comments. Duplicate valid reports are tracked separately.
     Known-defect recall counts only manifest defects, never novel discoveries.
     """
+    if report.get("manifest_sha256") != fingerprint(manifest):
+        raise ValueError("Manifest fingerprint mismatch")
+    if judgments.get("report_sha256") != fingerprint(report):
+        raise ValueError("Judgments are bound to a different report")
     expected = {}
     for case in manifest:
         ident = case["id"]
@@ -23,10 +34,13 @@ def adjudicate(manifest, report, judgments):
     rows = {case["id"]: case for case in report["cases"]}
     if len(rows) != len(report["cases"]) or set(rows) != set(expected):
         raise ValueError("Report case mismatch")
+    for case in manifest:
+        if any(rows[case["id"]].get(k) != case[k] for k in ("base", "head")):
+            raise ValueError("Report revision mismatch")
     indexed = {}
-    for j in judgments:
+    for j in judgments["judgments"]:
         key = (j["case_id"], j["finding_index"])
-        if type(key[1]) is not int or key in indexed or not str(j.get("rationale", "")).strip():
+        if type(key[1]) is not int or key in indexed or not isinstance(j.get("rationale"), str) or not j["rationale"].strip():
             raise ValueError("Invalid or duplicate judgment")
         indexed[key] = j
     required = {(ident, i) for ident, row in rows.items() for i in range(len(row["findings"]))}
@@ -65,10 +79,21 @@ def adjudicate(manifest, report, judgments):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for field in ("manifest", "report", "judgments"):
-        p.add_argument(field, type=Path)
+    p.add_argument("manifest", type=Path)
+    p.add_argument("report", type=Path)
+    p.add_argument("judgments", type=Path, nargs="?")
+    p.add_argument("--template", action="store_true")
     a = p.parse_args()
-    print(json.dumps(adjudicate(*(json.loads(getattr(a, field).read_text()) for field in ("manifest", "report", "judgments"))), indent=2))
+    manifest, report = (json.loads(path.read_text()) for path in (a.manifest, a.report))
+    if report.get("manifest_sha256") != fingerprint(manifest):
+        p.error("Manifest fingerprint mismatch")
+    if a.template:
+        result = judgment_template(report)
+    elif a.judgments:
+        result = adjudicate(manifest, report, json.loads(a.judgments.read_text()))
+    else:
+        p.error("Supply judgments or --template")
+    print(json.dumps(result, indent=2))
     return 0
 
 if __name__ == "__main__":
