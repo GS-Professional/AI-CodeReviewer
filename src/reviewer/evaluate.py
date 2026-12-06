@@ -8,8 +8,10 @@ from .baseline import review
 from .model import HTTPModel
 from .metrics import score
 
-def evaluate(cases, repositories: Path, model, max_chars=24000):
-    rows = []
+def prepare(cases, repositories: Path):
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("Expected nonempty case list")
+    prepared = []
     ids = set()
     for case in cases:
         ident = case["id"]
@@ -34,6 +36,13 @@ def evaluate(cases, repositories: Path, model, max_chars=24000):
         anchors = {(c.path, side, line) for c in diff for side, lines in (("RIGHT", c.added_lines), ("LEFT", c.deleted_lines)) for line in lines}
         if not expected <= anchors:
             raise ValueError("Ground truth outside changed lines: " + ident)
+        prepared.append((case, expected, diff))
+    return prepared
+
+def evaluate(cases, repositories: Path, model, max_chars=24000):
+    rows = []
+    for case, expected, diff in prepare(cases, repositories):
+        ident, base, head = case["id"], case["base"], case["head"]
         report = review(diff, model, max_chars)
         predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
         rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
@@ -51,13 +60,21 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("manifest", type=Path)
     p.add_argument("--repositories", type=Path, required=True)
-    p.add_argument("--endpoint", required=True)
-    p.add_argument("--model", required=True)
+    p.add_argument("--endpoint")
+    p.add_argument("--model")
+    p.add_argument("--preflight", action="store_true")
     p.add_argument("--max-requests", type=int, default=100)
-    p.add_argument("--allow-send-code", action="store_true", required=True)
+    p.add_argument("--allow-send-code", action="store_true")
     a = p.parse_args()
+    cases = json.loads(a.manifest.read_text())
+    if a.preflight:
+        prepared = prepare(cases, a.repositories)
+        print(json.dumps({"validated_cases": [case["id"] for case, _, _ in prepared]}, indent=2))
+        return 0
+    if not (a.endpoint and a.model and a.allow_send_code):
+        p.error("Live evaluation requires --endpoint, --model and --allow-send-code")
     model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests)
-    result = evaluate(json.loads(a.manifest.read_text()), a.repositories, model)
+    result = evaluate(cases, a.repositories, model)
     print(json.dumps({"model": a.model, "usage": model.stats(), **result}, indent=2))
     return 0 if result["complete_cases"] == len(result["cases"]) else 2
 

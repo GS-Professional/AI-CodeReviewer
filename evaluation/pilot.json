@@ -1,0 +1,23 @@
+[
+  {
+    "id": "itsdangerous-py3-compression",
+    "repository": "itsdangerous",
+    "base": "8ce5ea36aea7096849eaa892bfc87b7f35087c12",
+    "head": "819d6d31bafcc72729554565b4c0d5a213e2085f",
+    "expected": [
+      {
+        "path": "itsdangerous.py",
+        "side": "RIGHT",
+        "line": 679,
+        "defect_id": "compression-marker"
+      }
+    ]
+  },
+  {
+    "id": "itsdangerous-doc-link-control",
+    "repository": "itsdangerous",
+    "base": "84e75ea940967545b0eb932f742754a160fd6cb1",
+    "head": "f8f1b8c9620db963bc286b2281c6c0fb8a4bddb7",
+    "expected": []
+  }
+]
