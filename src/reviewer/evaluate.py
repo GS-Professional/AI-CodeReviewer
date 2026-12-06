@@ -1,0 +1,61 @@
+"""Offline exact-location scoring runner for pinned local repository snapshots."""
+import argparse
+import json
+import re
+from pathlib import Path
+from .diff import revision, changes
+from .baseline import review
+from .model import HTTPModel
+from .metrics import score
+
+def evaluate(cases, repositories: Path, model, max_chars=24000):
+    rows = []
+    ids = set()
+    for case in cases:
+        ident = case["id"]
+        if not isinstance(ident, str) or not ident or ident in ids:
+            raise ValueError("Missing or duplicate case ID")
+        ids.add(ident)
+        name = case["repository"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError("Repository must be a local directory alias")
+        repo = (repositories / name).resolve()
+        if not repo.is_relative_to(repositories.resolve()):
+            raise ValueError("Repository outside root")
+        base, head = case["base"], case["head"]
+        if not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", ref) for ref in (base, head)):
+            raise ValueError("Use immutable commit SHAs")
+        if revision(repo, base) != base or revision(repo, head) != head:
+            raise ValueError("Commit mismatch")
+        expected = {(item["path"], item["line"]) for item in case["expected"]}
+        if any(not isinstance(path, str) or type(line) is not int or line < 1 for path, line in expected):
+            raise ValueError("Invalid expected location")
+        report = review(changes(repo, base, head), model, max_chars)
+        predicted = {(item["path"], item["line"]) for item in report["findings"]}
+        rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
+    if not rows:
+        raise ValueError("Empty benchmark")
+    tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
+    return {"cases": rows, "complete_cases": sum(row["complete"] for row in rows),
+            "micro": {"tp": tp, "fp": fp, "fn": fn,
+                      "precision": tp/(tp+fp) if tp+fp else None,
+                      "recall": tp/(tp+fn) if tp+fn else None,
+                      "f1": 2*tp/(2*tp+fp+fn) if 2*tp+fp+fn else None},
+            "metric": "exact-location proxy; unmatched findings require manual adjudication"}
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("manifest", type=Path)
+    p.add_argument("--repositories", type=Path, required=True)
+    p.add_argument("--endpoint", required=True)
+    p.add_argument("--model", required=True)
+    p.add_argument("--max-requests", type=int, default=100)
+    p.add_argument("--allow-send-code", action="store_true", required=True)
+    a = p.parse_args()
+    model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests)
+    result = evaluate(json.loads(a.manifest.read_text()), a.repositories, model)
+    print(json.dumps({"model": a.model, "usage": model.stats(), **result}, indent=2))
+    return 0 if result["complete_cases"] == len(result["cases"]) else 2
+
+if __name__ == "__main__":
+    raise SystemExit(main())

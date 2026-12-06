@@ -1,5 +1,9 @@
 # Evaluation protocol
 
-Collect independently verified bug-introducing commits and clean controls. Pin repository, base and head SHAs, defect category and ground-truth locations. Keep later fixes and labels out of reviewer inputs. Split development and held-out sets by repository where feasible. Record model identifier, configuration, latency, token usage, cost, coverage and errors per run. Manually adjudicate novel findings rather than treating all unmatched findings as false positives.
+The runner accepts a JSON list of cases: each has id, repository (local directory alias), base and head (full commit SHAs), and expected (list of objects with path and line). Clean controls have an empty expected list. Repository directories must already be present. The runner does not clone or execute reviewed code.
 
-No real benchmark cases or measured results yet. Exact localization scoring is implemented in reviewer.metrics; semantic matching and reproducible dataset collection are pending.
+Run: python -m reviewer.evaluate cases.json --repositories ./repos --endpoint http://localhost:11434/v1/chat/completions --model MODEL --allow-send-code
+
+The runner records exact-location micro precision/recall/F1, per-case coverage, findings, latency and provider usage. These are localization proxy metrics, not semantic defect accuracy. Skipped cases remain in scoring; incomplete coverage is separately reported and returns exit 2. Manual adjudication is needed for novel valid findings.
+
+Collect independently verified bug-introducing commits and clean controls. Pin revisions and ground-truth locations. Keep later fixes and labels out of reviewer input. Split development and held-out cases by repository. No real benchmark cases or live model results have been established yet. Synthetic Git fixtures in tests are infrastructure checks only.
