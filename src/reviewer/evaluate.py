@@ -13,6 +13,7 @@ def prepare(cases, repositories: Path):
     if not isinstance(cases, list) or not cases:
         raise ValueError("Expected nonempty case list")
     prepared = []
+    retained_bytes = 0
     ids = set()
     for case in cases:
         ident = case["id"]
@@ -34,6 +35,9 @@ def prepare(cases, repositories: Path):
         if any(not isinstance(path, str) or type(line) is not int or line < 1 or side not in ("LEFT", "RIGHT") for path, side, line in expected):
             raise ValueError("Invalid expected location")
         diff = changes(repo, base, head)
+        retained_bytes += sum(len(c.patch.encode("utf-8")) for c in diff)
+        if retained_bytes > 64 * 1024 * 1024:
+            raise ValueError("Benchmark exceeds retained diff budget; split into batches")
         anchors = {(c.path, side, line) for c in diff for side, lines in (("RIGHT", c.added_lines), ("LEFT", c.deleted_lines)) for line in lines}
         if not expected <= anchors:
             raise ValueError("Ground truth outside changed lines: " + ident)
