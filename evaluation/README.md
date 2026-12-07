@@ -17,4 +17,14 @@ Manual semantic adjudication: generate a report-bound judgment template with the
 
 This reports known-defect recall, unique useful finding rate, duplicates, false positives, novel findings, uncertain findings and coverage. Do not treat uncertain findings as verified. Keep judgments and raw outputs as experiment artifacts.
 
-See PILOT_PROVENANCE.md for the four historical development cases and limitations. More repositories, diverse clean executable controls, independently checked introductions and held-out cases remain necessary. The manifest and report fingerprints reject stale judgments, not malicious tampering. CI preflight clones upstream history without checkout or execution; it never calls an LLM. No live model results yet.
+See PILOT_PROVENANCE.md for the five historical development cases and limitations. More repositories, diverse clean executable controls, independently checked introductions and held-out cases remain necessary. The manifest and report fingerprints reject stale judgments, not malicious tampering. CI preflight clones upstream history without checkout or execution; it never calls an LLM. No live model results yet.
+
+## Offline negative comparator
+
+    python -m reviewer.evaluate evaluation/pilot.json --repositories ./repos --no-findings-control > control.json
+
+The control always emits no findings; it does not use a model or send code. It verifies the end-to-end scoring pipeline and demonstrates why zero false positives alone are not a useful quality target. CI checks its expected missed-label count and archives its report. Coverage may be incomplete due to ordinary review limits; exit 2 is preserved. Do not present this report as inference quality.
+
+## Live experiment gate
+
+Use an approved endpoint supporting the chat-completions payload and max_tokens. Record the exact model version and pricing separately; token usage does not guarantee a bill. Retain the raw report, complete the report-bound independent judgment template, and publish measured results only with coverage and dataset limitations. A larger independently checked held-out benchmark remains required before comparative claims.

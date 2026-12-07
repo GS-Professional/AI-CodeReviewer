@@ -1,7 +1,9 @@
 # Phase 1 status
 
-Prior CI verified d0a967b87b4413f1fce66718371b2954811a91c7 (run 47707775690) on Python 3.11–3.13. New changes require fresh CI.
+Engineering review baseline: commit 1179a1cc99845b4e5af5a8ce50cc68df72e49f95 passed all three Python matrix jobs and historical preflight (run 47842634126). This update adds a fifth historical pilot case, offline negative comparator, and two tests; its CI must pass before merge.
 
-Implemented: immutable Git ingestion, both diff sides, explicit unsupported files, conservative sensitive-diff blocking, strict output schema, validation/HTTP retries, request budgets, provider-reported usage, exact-location evaluation, offline preflight, human semantic adjudication, artifact fingerprints, four development pilot cases from two public repositories, synthetic Git integration tests, and automated historical preflight.
+Implemented: immutable Git ingestion, both diff sides, explicit skip/failure coverage, sensitive-diff guard, strict schema, bounded retries, Git ingestion and model output limits, provider usage and failure accounting, CLI, real loopback HTTP test, exact-location scoring, human semantic adjudication, artifact fingerprints, benchmark preflight and offline scoring control.
 
-Open: verify new CI and actual historical preflight; expand the independently checked benchmark and held-out repositories; run live inference with an approved endpoint and record cost/latency; final resource-limit audit. The pilot is too small to support quality claims. No paid or live model experiments yet.
+Review readiness is not full research acceptance. Five development cases across three public repositories are too few for generalization; labels are patch-inspected, not independently executed. Full held-out dataset, approved live-model inference, independent semantic judgments, cost/latency and measured quality remain open. No paid inference or live-model accuracy claims. Trusted local Git configuration is required; privacy guard and provider token caps are best-effort. Oversized patches are explicitly skipped; chunking belongs to the next architecture increment.
+
+This PR may be reviewed as the engineering foundation, subject to green CI. Do not claim the complete Phase 1 benchmark gate has passed.

@@ -41,4 +41,16 @@ jobs:
           mkdir -p repos
           git clone --no-checkout --filter=blob:none https://github.com/pallets/itsdangerous.git repos/itsdangerous
           git clone --no-checkout --filter=blob:none https://github.com/pallets/click.git repos/click
+          git clone --no-checkout --filter=blob:none https://github.com/pallets/markupsafe.git repos/markupsafe
       - run: python -m reviewer.evaluate evaluation/pilot.json --repositories repos --preflight
+
+      - name: Offline scoring control
+        run: |
+          status=0
+          python -m reviewer.evaluate evaluation/pilot.json --repositories repos --no-findings-control > control.json || status=$?
+          test "$status" -eq 0 || test "$status" -eq 2
+          python -c 'import json; m=json.load(open("evaluation/pilot.json")); r=json.load(open("control.json")); assert r["mode"]=="no-findings-control" and r["inference_requests"]==0 and r["micro"]["tp"]==0 and r["micro"]["fp"]==0 and r["micro"]["fn"]==sum(len({(a["path"],a.get("side","RIGHT"),a["line"]) for a in c["expected"]}) for c in m)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-pilot-control
+          path: control.json

@@ -40,5 +40,19 @@
     "base": "c442c05c315e61b38932e6d25a4e12dfc533882e",
     "head": "634549fc180a4c7655eafedce5b84a9b140b0a35",
     "expected": []
+  },
+  {
+    "id": "markupsafe-striptags-whitespace",
+    "repository": "markupsafe",
+    "base": "4c397ef60cd2c8b3bac3c596b60b3df82e965ca6",
+    "head": "a24df39e1bb01c1ca69363a97520719d2d307793",
+    "expected": [
+      {
+        "path": "src/markupsafe/__init__.py",
+        "side": "RIGHT",
+        "line": 162,
+        "defect_id": "whitespace-normalized-too-early"
+      }
+    ]
   }
 ]

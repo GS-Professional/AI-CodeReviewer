@@ -1,6 +1,6 @@
 # Historical pilot (development only)
 
-These four cases are hand-inspected from public GitHub commit patches. They have not been checked out or executed locally. They are not a representative test set or independently adjudicated.
+These five cases are hand-inspected from public GitHub commit patches. They have not been checked out or executed locally. They are not a representative test set or independently adjudicated.
 
 ## itsdangerous-py3-compression
 - Upstream: https://github.com/pallets/itsdangerous
@@ -25,5 +25,12 @@ These four cases are hand-inspected from public GitHub commit patches. They have
 - Change: https://github.com/pallets/click/commit/634549fc180a4c7655eafedce5b84a9b140b0a35
 - The entire single-file patch was inspected. It consistently renames a local variable in four methods, without changing control flow or expressions other than the name. No expected introduced defect. This is a manually inspected executable-code control, not a formal proof of behavioral equivalence or an independently executed regression test.
 
+## markupsafe-striptags-whitespace
+- Change: https://github.com/pallets/markupsafe/commit/a24df39e1bb01c1ca69363a97520719d2d307793 (first parent comparison).
+- Later correction: https://github.com/pallets/markupsafe/commit/60a6512315d0ce05e6788808f80be526f2084b3f
+- Label: whitespace-normalized-too-early, RIGHT src/markupsafe/__init__.py:162.
+- Rationale: collapsing whitespace before removing tags can leave consecutive spaces in the resulting text, such as when a tag separates two spaces. The later fix moves whitespace collapsing after tag removal and adds a regression test. Both patches inspected; upstream tests have not been executed.
+- Scope: known functional regression; other issues may remain unlabeled.
+
 ## Reproduce
-Clone full public histories into repos/itsdangerous and repos/click (no checkout required; do not run upstream code). Run preflight as described in README. CI also performs this check. Never pass future fixes or this provenance file to the reviewer. All cases are development data, not held-out data. These four cases from two repositories are far too few for general conclusions; the dataset is not independently adjudicated.
+Clone full public histories into repos/itsdangerous, repos/click and repos/markupsafe (no checkout required; do not run upstream code). Run preflight as described in README. CI also performs this check. Never pass future fixes or this provenance file to the reviewer. All cases are development data, not held-out data. These five cases from three repositories are far too few for general conclusions; the dataset is not independently adjudicated.
