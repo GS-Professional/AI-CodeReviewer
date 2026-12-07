@@ -9,6 +9,15 @@ from .model import HTTPModel
 from .metrics import score
 from .identity import fingerprint
 
+class NoFindingsControl:
+    """Deterministic negative comparator, never an inference model."""
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, prompt: str) -> str:
+        self.calls += 1
+        return "[]"
+
 def prepare(cases, repositories: Path):
     if not isinstance(cases, list) or not cases:
         raise ValueError("Expected nonempty case list")
@@ -67,7 +76,9 @@ def main():
     p.add_argument("--repositories", type=Path, required=True)
     p.add_argument("--endpoint")
     p.add_argument("--model")
-    p.add_argument("--preflight", action="store_true")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--preflight", action="store_true")
+    modes.add_argument("--no-findings-control", action="store_true")
     p.add_argument("--max-requests", type=int, default=100)
     p.add_argument("--max-output-tokens", type=int, default=2048)
     p.add_argument("--max-chars", type=int, default=24000)
@@ -78,11 +89,19 @@ def main():
         prepared = prepare(cases, a.repositories)
         print(json.dumps({"manifest_sha256": fingerprint(cases), "validated_cases": [case["id"] for case, _, _ in prepared]}, indent=2))
         return 0
+    if a.no_findings_control:
+        if a.endpoint or a.model or a.allow_send_code:
+            p.error("Offline control does not accept inference options")
+        control = NoFindingsControl()
+        result = evaluate(cases, a.repositories, control, a.max_chars)
+        print(json.dumps({"mode": "no-findings-control", "inference_requests": 0,
+                          "control_calls": control.calls, **result}, indent=2))
+        return 0 if result["complete_cases"] == len(result["cases"]) else 2
     if not (a.endpoint and a.model and a.allow_send_code):
         p.error("Live evaluation requires --endpoint, --model and --allow-send-code")
     model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests, max_output_tokens=a.max_output_tokens)
     result = evaluate(cases, a.repositories, model, a.max_chars)
-    print(json.dumps({"model": a.model, "limits": {"max_requests": a.max_requests, "max_output_tokens": a.max_output_tokens, "max_chars": a.max_chars}, "usage": model.stats(), **result}, indent=2))
+    print(json.dumps({"mode": "live-model", "model": a.model, "limits": {"max_requests": a.max_requests, "max_output_tokens": a.max_output_tokens, "max_chars": a.max_chars}, "usage": model.stats(), **result}, indent=2))
     return 0 if result["complete_cases"] == len(result["cases"]) else 2
 
 if __name__ == "__main__":
