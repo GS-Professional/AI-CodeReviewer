@@ -7,3 +7,7 @@ The baseline intentionally has no repository retrieval or agent orchestration. T
 Limitations: binary, submodule and metadata-only changes are skipped; oversized files are reported, not silently truncated. No semantic evidence verification yet. Exact line matching is only a preliminary metric. No claims of production readiness.
 
 Roadmap: repository context and AST chunking; specialized agents and bounded recovery; verification and deduplication; historical bug and clean-change evaluation; GitHub App integration; dashboard and deployment.
+
+## Resource limits
+
+Git stdout, per-review retained patch bytes, changed-file counts and retained benchmark diffs are limited. Oversized patches are explicitly skipped, never truncated. Review trusted local Git configurations; this is not a process sandbox. The HTTP adapter requests a maximum completion length; provider support and billing vary. Failed requests may incur charges even when usage metadata is unavailable.

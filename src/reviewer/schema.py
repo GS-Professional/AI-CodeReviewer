@@ -20,6 +20,8 @@ class Finding:
         for key in ("path", "category", "severity", "message", "evidence"):
             if not isinstance(data[key], str) or not data[key].strip():
                 raise ValueError("Invalid " + key)
+        if len(data["message"]) > 4000 or len(data["evidence"]) > 8000:
+            raise ValueError("Finding text exceeds limits")
         if data["category"] not in {"correctness", "security", "reliability", "testing"}:
             raise ValueError("Invalid category")
         if data["severity"] not in {"low", "medium", "high", "critical"}:

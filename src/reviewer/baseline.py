@@ -41,6 +41,8 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000, validati
                     status, error = "failed", type(exc).__name__
                     break
                 try:
+                    if not isinstance(output, str) or len(output) > 2_000_000:
+                        raise ValueError("Invalid or oversized model response")
                     raw = json.loads(output)
                     if not isinstance(raw, list) or len(raw) > 100:
                         raise ValueError("Expected bounded list")

@@ -13,14 +13,15 @@ def main() -> int:
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--max-requests", type=int, default=100)
+    parser.add_argument("--max-output-tokens", type=int, default=2048)
     parser.add_argument("--max-chars", type=int, default=24000)
     parser.add_argument("--allow-send-code", action="store_true", required=True,
                         help="Explicitly authorize sending Git diff content to the configured endpoint")
     args = parser.parse_args()
     base, head = revision(args.repo, args.base), revision(args.repo, args.head)
-    model = HTTPModel(args.endpoint, args.model, max_requests=args.max_requests)
+    model = HTTPModel(args.endpoint, args.model, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens)
     report = review(changes(args.repo, base, head), model, args.max_chars)
-    print(json.dumps({"base": base, "head": head, "model": args.model, "usage": model.stats(), **report}, indent=2))
+    print(json.dumps({"base": base, "head": head, "model": args.model, "limits": {"max_requests": args.max_requests, "max_output_tokens": args.max_output_tokens, "max_chars": args.max_chars}, "usage": model.stats(), **report}, indent=2))
     return 0 if report["complete"] else 2
 
 if __name__ == "__main__":

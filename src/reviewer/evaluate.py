@@ -69,6 +69,8 @@ def main():
     p.add_argument("--model")
     p.add_argument("--preflight", action="store_true")
     p.add_argument("--max-requests", type=int, default=100)
+    p.add_argument("--max-output-tokens", type=int, default=2048)
+    p.add_argument("--max-chars", type=int, default=24000)
     p.add_argument("--allow-send-code", action="store_true")
     a = p.parse_args()
     cases = json.loads(a.manifest.read_text())
@@ -78,9 +80,9 @@ def main():
         return 0
     if not (a.endpoint and a.model and a.allow_send_code):
         p.error("Live evaluation requires --endpoint, --model and --allow-send-code")
-    model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests)
-    result = evaluate(cases, a.repositories, model)
-    print(json.dumps({"model": a.model, "usage": model.stats(), **result}, indent=2))
+    model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests, max_output_tokens=a.max_output_tokens)
+    result = evaluate(cases, a.repositories, model, a.max_chars)
+    print(json.dumps({"model": a.model, "limits": {"max_requests": a.max_requests, "max_output_tokens": a.max_output_tokens, "max_chars": a.max_chars}, "usage": model.stats(), **result}, indent=2))
     return 0 if result["complete_cases"] == len(result["cases"]) else 2
 
 if __name__ == "__main__":
