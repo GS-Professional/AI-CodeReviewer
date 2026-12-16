@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from .callers import CallerIndex
 from .diff import Change, GitOutputLimit, git
+from .inheritance import CallTarget, resolve_method
 from .privacy import sensitive_diff
 
 MAX_BLOBS = 64
@@ -27,6 +28,8 @@ class Source:
     imports: dict
     statements: list[int]
     classes: list[str] = field(default_factory=list)
+    bases: dict = field(default_factory=dict)
+    shadows: dict = field(default_factory=dict)
     definitions: dict = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -136,23 +139,26 @@ class RepositoryContext:
         return result
 
     def _callee(self, files, path, source, name, notes, *, read=None, basis=None):
-        """Require a unique class and a method in that class for inferred calls."""
+        """Resolve callers and callees with the same revision and read budget."""
+        def resolve(current_path, current, symbol):
+            return self._resolve(files, current_path, current, symbol, notes, read=read)
+
         if not basis:
-            return self._resolve(files, path, source, name, notes, read=read)
+            direct = resolve(path, source, name)
+            if direct:
+                _, current, (qualified, _, _) = direct
+                cls, _, member = qualified.rpartition(".")
+                if member in current.shadows.get(cls, ()) and qualified not in current.classes:
+                    notes.add("shadowed_method")
+                    return None
+                return CallTarget(*direct, {})
+            if "." not in name:
+                return None
         owner, _, method = name.rpartition(".")
-        found = self._resolve(files, path, source, owner, notes, read=read)
+        found = resolve(path, source, owner)
         if found is None:
             return None
-        path, source, (cls, _, _) = found
-        if cls not in source.classes:
-            return None
-        target = cls + "." + method
-        matches = source.definitions.get(target, ())
-        if len(matches) > 1:
-            notes.add("ambiguous_symbol")
-        if len(matches) != 1 or target in source.classes:
-            return None
-        return path, source, matches[0]
+        return resolve_method(found, method, basis, resolve, notes)
 
     def _resolve(self, files, path, source, name, notes, *, read=None):
         """Follow only explicit imports, including aliases re-exported by packages."""
@@ -323,7 +329,7 @@ class RepositoryContext:
         for name, basis in names[:MAX_CANDIDATES]:
             found = self._callee(files, path, source, name, notes, basis=basis)
             if found:
-                yield (side, *found, "callee", None, basis)
+                yield side, found.path, found.source, found.symbol, "callee", None, found.evidence
         second = next(callers, None)
         if second:
             yield (side, *second[:3], "caller", *second[3:])
@@ -341,7 +347,7 @@ class RepositoryContext:
             for candidate in pair:
                 if candidate is None:
                     continue
-                side, path, src, (name, start, end), role, target, basis = candidate
+                side, path, src, (name, start, end), role, target, evidence = candidate
                 key = side, path, start, end
                 if key in seen:
                     continue
@@ -357,8 +363,8 @@ class RepositoryContext:
                                role=role, blob=oid, code="\n".join(src.lines[start-1:end]))
                 if target:
                     snippet["target"] = target
-                if basis:
-                    snippet["receiver_hint"] = basis
+                if evidence:
+                    snippet.update(evidence)
                 size = len(json.dumps(snippet, separators=(",", ":"))) + bool(snippets)
                 if size > remaining:
                     notes.add("context_budget")
