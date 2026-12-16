@@ -112,6 +112,15 @@ def index(source):
             if name in result.imports and result.imports[name] != binding:
                 binding = None
             result.imports[name] = binding
+    # A module assignment can replace an imported function or a local
+    # definition. Suppress that lookup on all paths instead of guessing order.
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            for target in targets:
+                for node in ast.walk(target):
+                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                        result.imports[node.id] = None
     return dict(symbols=result.symbols, calls=result.calls, imports=result.imports,
                 statements=sorted(result.statements))
 

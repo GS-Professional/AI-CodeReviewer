@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 
+from .callers import CallerIndex
 from .diff import Change, GitOutputLimit, git
 from .privacy import sensitive_diff
 
@@ -71,7 +72,7 @@ def _modules(path, level, module):
 
 
 class RepositoryContext:
-    def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000):
+    def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000, *, include_callers=False):
         if not 1 <= max_chars <= 24000:
             raise ValueError("Context limit must be between 1 and 24000")
         self.repo = repo
@@ -79,6 +80,10 @@ class RepositoryContext:
         self.max_chars = max_chars
         self.trees = {}
         self.cache = {}
+        self.include_callers = include_callers
+        self.caller_indexes = {}
+        self.preferred = set()
+        self.blocked = set()
 
     def _tree(self, ref):
         if ref not in self.trees:
@@ -92,7 +97,7 @@ class RepositoryContext:
                     mode, kind, oid = meta.split()
                     if mode in (b"100644", b"100755") and kind == b"blob":
                         name = path.decode("utf-8", "surrogateescape")
-                        if not sensitive_diff(name, ""):
+                        if name not in self.blocked and not sensitive_diff(name, ""):
                             files[name] = oid.decode("ascii")
                 self.trees[ref] = files
             except (GitOutputLimit, subprocess.SubprocessError, OSError):
@@ -123,8 +128,9 @@ class RepositoryContext:
         self.cache[oid] = result
         return result
 
-    def _callee(self, files, path, source, name, notes):
+    def _callee(self, files, path, source, name, notes, *, read=None):
         """Follow only explicit imports, including aliases re-exported by packages."""
+        read = read or self._read
         seen = set()
         for hop in range(MAX_IMPORT_HOPS + 1):
             if (path, name) in seen:
@@ -163,7 +169,7 @@ class RepositoryContext:
                 if not paths or not target:
                     continue
                 candidate = paths[0]
-                other, error = self._read(files[candidate])
+                other, error = read(files[candidate])
                 if error:
                     notes.add(error)
                     return None
@@ -189,9 +195,18 @@ class RepositoryContext:
             notes.add(error)
         return source
 
+    def exclude_sensitive(self, changes):
+        """Keep sensitive changes out of both trees, even as indirect context."""
+        blocked = {change.path for change in changes if sensitive_diff(change.path, change.patch)}
+        if not blocked.issubset(self.blocked):
+            self.blocked.update(blocked)
+            self.trees.clear()
+            self.caller_indexes.clear()
+
     def prime(self, change: Change):
         """Reserve the same planning inputs before either strategy reads imports."""
         if change.path.endswith(".py"):
+            self.preferred.add(change.path)
             if change.deleted_lines:
                 self._source("LEFT", change.path, set())
             if change.added_lines:
@@ -227,6 +242,37 @@ class RepositoryContext:
                 return True
         return False
 
+    def _callers(self, side, path, enclosing, anchors, notes):
+        if side not in self.caller_indexes:
+            files = self.trees[self.refs[side]]
+            self.caller_indexes[side] = CallerIndex(files, self.preferred | {path},
+                                                    self._read, self._callee)
+        index = self.caller_indexes[side]
+        if index.notes:
+            notes.add("caller_scan_partial")
+        # A method edit should not pull in unrelated uses of the whole class.
+        # Treat construction as a use when the initializer itself changes.
+        targets = []
+        covered = set()
+        constructors = set()
+        for symbol in enclosing[:MAX_CANDIDATES]:
+            name = symbol[0]
+            if name not in covered or name in constructors:
+                targets.append(symbol)
+            if name.endswith(".__init__"):
+                constructors.add(name.rpartition(".")[0])
+            while "." in name:
+                name = name.rpartition(".")[0]
+                covered.add(name)
+        for site in index.lookup(path, targets):
+            caller_path, _, (_, start, end), _ = site
+            if caller_path == path and any(n in anchors for n in range(start, end + 1)):
+                continue
+            yield site
+
+    def caller_stats(self):
+        return {side: index.stats() for side, index in self.caller_indexes.items()}
+
     def _candidates(self, side, path, anchors, notes):
         if not anchors:
             return
@@ -238,15 +284,24 @@ class RepositoryContext:
         names = list(dict.fromkeys(call[0] for call in calls))
         if max(len(enclosing), len(names)) > MAX_CANDIDATES:
             notes.add("candidate_budget")
-        # Prefer the closest definition, then its callees, then larger scopes.
+        # Offer one caller early and a second after direct callees.
         if enclosing:
-            yield side, path, source, enclosing[0], "enclosing"
+            yield side, path, source, enclosing[0], "enclosing", None
+        callers = iter(())
+        if self.include_callers and enclosing:
+            callers = self._callers(side, path, enclosing, anchors, notes)
+            first = next(callers, None)
+            if first:
+                yield (side, *first[:3], "caller", first[3])
         for name in names[:MAX_CANDIDATES]:
             found = self._callee(files, path, source, name, notes)
             if found:
-                yield (side, *found, "callee")
+                yield (side, *found, "callee", None)
+        second = next(callers, None)
+        if second:
+            yield (side, *second[:3], "caller", second[3])
         for symbol in enclosing[1:MAX_CANDIDATES]:
-            yield side, path, source, symbol, "enclosing"
+            yield side, path, source, symbol, "enclosing", None
 
     def retrieve(self, change: Change):
         if not change.path.endswith(".py"):
@@ -259,7 +314,7 @@ class RepositoryContext:
             for candidate in pair:
                 if candidate is None:
                     continue
-                side, path, src, (name, start, end), role = candidate
+                side, path, src, (name, start, end), role, target = candidate
                 key = side, path, start, end
                 if key in seen:
                     continue
@@ -273,6 +328,8 @@ class RepositoryContext:
                 oid = self.trees[self.refs[side]][path]
                 snippet = dict(side=side, path=path, symbol=name, start=start, end=end,
                                role=role, blob=oid, code="\n".join(src.lines[start-1:end]))
+                if target:
+                    snippet["target"] = target
                 size = len(json.dumps(snippet, separators=(",", ":"))) + bool(snippets)
                 if size > remaining:
                     notes.add("context_budget")

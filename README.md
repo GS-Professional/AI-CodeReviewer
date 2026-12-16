@@ -2,7 +2,7 @@
 
 A Python CLI that reviews changes between two Git commits using an OpenAI-compatible model. Each finding must point to a line the patch added or removed. The JSON report records which files were reviewed, skipped, or failed, so a partial review is visible even when the model returns no findings.
 
-**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
+**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions and call sites from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
 
 ## Run locally
 
@@ -36,6 +36,17 @@ Use `--strategy chunked --syntax-aware` to prefer Python definition and statemen
 
 To enable context, append `--strategy context --allow-send-context` to the example. This permits source from unchanged files as well as both versions of changed files. Unsupported languages and unavailable symbols fall back to the patch. Coverage records the retrieved paths, symbols, ranges, sides, and Git blob IDs.
 
+Add `--include-callers` to a context review to see how other code uses a changed function. For example, when a helper changes its return type, its callers can show whether another module expects a string or a tuple. This option can send call sites from unchanged files. It uses the same context allowance and requires both existing consent flags.
+
+```sh
+ai-review HEAD~1 HEAD --repo /path/to/repo \
+  --strategy context --syntax-aware --include-callers \
+  --endpoint http://localhost:11434/v1/chat/completions \
+  --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
+```
+
+Check `caller_scan` for each revision's file count and limits. A missing caller can mean the index ran out of space, the language feature was unsupported, or the call did not fit in the prompt. Findings must still point to a changed line.
+
 Python lookup follows simple calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops. Dynamic dispatch and runtime changes can still make a suggested callee incorrect.
 
 The default budgets are 24,000 patch characters, 6,000 additional context JSON characters per request, 100 HTTP requests across the run, and 2,048 requested output tokens per call. Splitting can increase request count. Provider billing and token limits vary.
@@ -48,8 +59,11 @@ After [fetching the three public histories](evaluation/README.md#local-coverage-
 
 ```sh
 python scripts/check_pilot.py --repositories ./repos --syntax-aware
+python scripts/check_callers.py --repositories ./repos
 ```
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
+
+Three additional [caller retrieval cases](evaluation/README.md#caller-retrieval-checks) check specific cross-file uses on both sides of each change. All six expected sites were retrieved locally. These fixtures measure retrieval only.
 
 See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).

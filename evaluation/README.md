@@ -79,3 +79,27 @@ The extended comparison runs five configurations at each of three patch limits. 
 | Context with syntax hints | 5/5 | 9/9 | 67 | 41 |
 
 The stress run uses unusually small patches to exercise splitting behavior. The simulated responses are always empty, so these results cannot establish which strategy finds more defects. To examine individual decisions, pass `--syntax-aware --max-chars 500` to the context control command above.
+
+## Caller retrieval checks
+
+```sh
+python scripts/check_callers.py --repositories repos
+```
+
+The [caller manifest](callers.json) pins three additional first-parent changes from the same public projects. Each expected use was checked against the source in both Git revisions. The script passes only repository and commit identifiers to the reviewer and compares the resulting metadata with the labels afterward. It never runs the upstream code or contacts a model.
+
+| Change | Changed definition | Expected caller | Location on both revisions |
+| --- | --- | --- | --- |
+| [Click short help](https://github.com/pallets/click/commit/f67c2bb6c2f055c1c7a57cd46c3697fc26a7742e) | `_make_default_short_help` | `Command.get_short_help_str` | [src/click/core.py, line 1254](https://github.com/pallets/click/blob/f67c2bb6c2f055c1c7a57cd46c3697fc26a7742e/src/click/core.py#L1254) |
+| [ItsDangerous exception chaining](https://github.com/pallets/itsdangerous/commit/fd08baf4409ecd8b23a977235ee0a36cb75d5037) | `base64_decode` | `JSONWebSignatureSerializer.load_payload` | [src/itsdangerous/jws.py, line 85](https://github.com/pallets/itsdangerous/blob/fd08baf4409ecd8b23a977235ee0a36cb75d5037/src/itsdangerous/jws.py#L85) |
+| [MarkupSafe string type check](https://github.com/pallets/markupsafe/commit/7add29c77b088299841e1017a7cd2f96133a6659) | `escape` | `test_escape` | [tests/test_escape.py, line 32](https://github.com/pallets/markupsafe/blob/7add29c77b088299841e1017a7cd2f96133a6659/tests/test_escape.py#L32) |
+
+The local check retrieved all six expected side-specific examples. It inspected 20 of 91 eligible Click files on each side, 18 of 18 ItsDangerous files and 11 of 11 MarkupSafe files. Call counts and retained sites have their own limits. These are development checks with a single expected caller per change. They cannot estimate exhaustive caller recall, false positives or model quality.
+
+For an offline report showing the caller metadata on the original five cases, run the following command.
+
+```sh
+python -m reviewer.evaluate evaluation/pilot.json --repositories repos \
+  --strategy context --include-callers --syntax-aware \
+  --no-findings-control > caller-control.json
+```

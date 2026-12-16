@@ -1,0 +1,35 @@
+[
+  {
+    "id": "click-short-help",
+    "repository": "click",
+    "base": "6d5bac5c712195cbfa9666ba0ecbf0573cdea356",
+    "head": "f67c2bb6c2f055c1c7a57cd46c3697fc26a7742e",
+    "path": "src/click/utils.py",
+    "target": "_make_default_short_help",
+    "caller": "src/click/core.py",
+    "symbol": "Command.get_short_help_str",
+    "line": 1254
+  },
+  {
+    "id": "itsdangerous-exception-chain",
+    "repository": "itsdangerous",
+    "base": "ac0225fa921ea252fdee7f10c6d07fb0f8a94911",
+    "head": "fd08baf4409ecd8b23a977235ee0a36cb75d5037",
+    "path": "src/itsdangerous/encoding.py",
+    "target": "base64_decode",
+    "caller": "src/itsdangerous/jws.py",
+    "symbol": "JSONWebSignatureSerializer.load_payload",
+    "line": 85
+  },
+  {
+    "id": "markupsafe-exact-string",
+    "repository": "markupsafe",
+    "base": "b5291646cbabf945069db07c34b08fb1f623134d",
+    "head": "7add29c77b088299841e1017a7cd2f96133a6659",
+    "path": "src/markupsafe/__init__.py",
+    "target": "escape",
+    "caller": "tests/test_escape.py",
+    "symbol": "test_escape",
+    "line": 32
+  }
+]

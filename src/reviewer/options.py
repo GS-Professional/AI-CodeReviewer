@@ -5,6 +5,8 @@ from .baseline import STRATEGIES
 def add_review_options(parser):
     parser.add_argument("--strategy", choices=STRATEGIES, default="diff",
                         help="Review whole files, split large patches, or add Python context")
+    parser.add_argument("--include-callers", action="store_true",
+                        help="Attach matching Python call sites with --strategy context")
     parser.add_argument("--syntax-aware", action="store_true",
                         help="Prefer Python definition and statement boundaries in oversized hunks")
     parser.add_argument("--max-chars", type=int, default=24000, help="Patch characters per request")
@@ -15,6 +17,8 @@ def add_review_options(parser):
 
 
 def validate_strategy(parser, args, *, offline=False):
+    if args.include_callers and (args.strategy != "context" or getattr(args, "preflight", False)):
+        parser.error("--include-callers requires context review")
     if args.syntax_aware and (args.strategy == "diff" or getattr(args, "preflight", False)):
         parser.error("--syntax-aware requires chunked or context review")
     if args.max_chars < 1 or not 1 <= args.max_context_chars <= 24000:
