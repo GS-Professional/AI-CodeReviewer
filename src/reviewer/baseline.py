@@ -4,7 +4,7 @@ import time
 from dataclasses import asdict
 from typing import Protocol
 
-from .chunks import ChunkLimit, split_change
+from .chunks import ChunkLimit, oversized_hunk, split_change
 from .context import RepositoryContext
 from .diff import Change
 from .identity import fingerprint
@@ -67,7 +67,7 @@ def _request(change, model, validation_attempts, snippets):
             prompt += "\nPrevious response violated the output schema or location constraints. Return a valid array."
 
 
-def _plan(change, max_chars, strategy):
+def _plan(change, max_chars, strategy, planner, metadata):
     if not change.reviewable:
         return [], "skipped_" + (change.skip_reason or "no_added_lines")
     # Scan the entire patch before splitting it, including anything omitted from a fragment.
@@ -76,29 +76,70 @@ def _plan(change, max_chars, strategy):
     if strategy == "diff":
         return ([change], None) if len(change.patch) <= max_chars else ([], "skipped_budget")
     try:
-        return split_change(change, max_chars), None
+        ordinary = split_change(change, max_chars)
     except ChunkLimit:
         return [], "skipped_budget"
     except ValueError:
         return [], "skipped_invalid_patch"
+    if planner is None:
+        return ordinary, None
+    hints, notes = planner.boundaries(change)
+    metadata["syntax_sides"] = sorted(hints)
+    metadata["syntax_notes"] = notes
+    if not hints:
+        return ordinary, None
+    # An edit can remove a large definition and add several short ones.
+    # A one-sided hint can preserve both when the combined plan cannot.
+    variants = [hints]
+    if len(hints) == 2:
+        variants.extend({side: hints[side]} for side in ("RIGHT", "LEFT"))
+    reason = "line_fallback"
+    for variant in variants:
+        try:
+            proposed = split_change(change, max_chars, boundaries=variant)
+        except (ChunkLimit, ValueError):
+            continue
+        if proposed == ordinary:
+            if variant is hints:
+                return ordinary, None
+            continue
+        if not planner.fragments_more(change, ordinary, proposed, hints):
+            metadata["syntax_applied"] = sorted(variant)
+            return proposed, None
+        reason = "definition_fallback"
+    notes.append(reason)
+    return ordinary, None
 
 
 def review(changes: list[Change], model: Model, max_chars: int = 24000,
            validation_attempts: int = 2, *, strategy: str = "diff",
-           context: RepositoryContext | None = None) -> dict:
+           context: RepositoryContext | None = None, syntax_aware: bool = False) -> dict:
     if max_chars <= 0 or not 1 <= validation_attempts <= 3:
         raise ValueError("Invalid limits")
-    if strategy not in STRATEGIES or (strategy == "context") != (context is not None):
-        raise ValueError("Only the context strategy requires a repository context")
+    if strategy not in STRATEGIES or (syntax_aware and strategy == "diff"):
+        raise ValueError("Syntax-aware planning requires chunked or context review")
+    if (strategy == "context" or syntax_aware) != (context is not None):
+        raise ValueError("Supply a repository index only for context or syntax-aware review")
     findings, coverage = [], []
     started = time.monotonic()
+    # Reserve AST inputs before following any imports. Keep just one file's
+    # expanded chunk list in memory at a time.
+    planned = set()
+    if syntax_aware:
+        for change in changes:
+            if (change.reviewable and oversized_hunk(change, max_chars)
+                    and not sensitive_diff(change.path, change.patch)):
+                context.prime(change)
+                planned.add(change.path)
     for change in changes:
-        units, skip = _plan(change, max_chars, strategy)
-        row = dict(path=change.path, status=skip or "reviewed", error=None, attempts=0)
+        metadata = {}
+        planner = context if change.path in planned else None
+        units, skip = _plan(change, max_chars, strategy, planner, metadata)
+        row = dict(path=change.path, status=skip or "reviewed", error=None, attempts=0, **metadata)
         if strategy != "diff":
             row["chunks"] = []
         for unit in units:
-            snippets, notes = context.retrieve(unit) if context else ([], [])
+            snippets, notes = context.retrieve(unit) if strategy == "context" else ([], [])
             parsed, error, attempts = _request(unit, model, validation_attempts, snippets)
             findings.extend(parsed)
             row["attempts"] += attempts
@@ -108,11 +149,11 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000,
                 detail = dict(patch_sha256=fingerprint(unit.patch), patch_chars=len(unit.patch),
                               added=len(unit.added_lines), deleted=len(unit.deleted_lines),
                               attempts=attempts, error=error)
-                if context:
+                if strategy == "context":
                     detail["context"] = [{k: v for k, v in s.items() if k != "code"} for s in snippets]
                     detail["context_notes"] = notes
                 row["chunks"].append(detail)
         coverage.append(row)
-    return {"strategy": strategy, "findings": findings, "coverage": coverage,
+    return {"strategy": strategy, "syntax_aware": syntax_aware, "findings": findings, "coverage": coverage,
             "complete": all(c["status"] == "reviewed" for c in coverage),
             "elapsed_seconds": time.monotonic() - started}

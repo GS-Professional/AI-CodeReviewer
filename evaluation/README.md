@@ -61,3 +61,21 @@ python -m reviewer.evaluate evaluation/pilot.json --repositories repos \
 ```
 
 For authorized live comparisons, keep model, commit pairs, patch budget and request limits fixed. Compare `diff` with `chunked` to measure the effect of splitting, then compare `chunked` with `context` to isolate retrieval. Live context runs require both `--allow-send-code` and `--allow-send-context`. Record the context allowance, actual retrieval coverage, interpreter version, request counts and failures with each result. Human adjudication is required for semantic quality claims.
+
+## Syntax-aware stress test
+
+```sh
+python scripts/check_pilot.py --repositories repos --syntax-aware
+```
+
+The extended comparison runs five configurations at each of three patch limits. It checks that adding context leaves the diff chunks identical, that enabling syntax hints preserves file coverage, and that the pilot actually exercises a changed partition. The existing 24,000- and 1,500-character runs produced identical boundaries with and without syntax hints. At 500 characters the planner changed the partitions for two files.
+
+| Strategy at 500 characters | Complete cases | Reviewed files | Simulated calls | Calls with context |
+| --- | ---: | ---: | ---: | ---: |
+| Whole-file baseline | 0/5 | 2/9 | 2 | 0 |
+| Chunked | 5/5 | 9/9 | 67 | 0 |
+| Chunked with syntax hints | 5/5 | 9/9 | 67 | 0 |
+| Context | 5/5 | 9/9 | 67 | 41 |
+| Context with syntax hints | 5/5 | 9/9 | 67 | 41 |
+
+The stress run uses unusually small patches to exercise splitting behavior. The simulated responses are always empty, so these results cannot establish which strategy finds more defects. To examine individual decisions, pass `--syntax-aware --max-chars 500` to the context control command above.

@@ -28,11 +28,21 @@ The baseline keeps its original prompt and skips oversized files. Both other str
 
 The union of LEFT and RIGHT anchors must match each original side exactly, with no duplicate anchors. A file that needs more than 64 chunks or has a line that cannot fit is skipped before the first request for that file. Ingestion limits still apply before planning, including 2,000 changed files, 1 MiB per patch, 16 MiB retained per review and 64 MiB across a prepared benchmark.
 
+### Optional Python boundaries
+
+`--syntax-aware` applies to `chunked` and `context`. Only patches with an oversized hunk need planning input. The reviewer reads eligible blobs before looking up any imported helpers. This keeps the planning inputs consistent across the two modes, even when the source cache fills up.
+
+For a hunk that needs subdivision, the planner uses the latest fitting definition boundary, including decorators, then a statement boundary if available, then a physical line. It consults the base AST for deletions and the head AST for additions. Where the combined plan fails, it can also try hints from one side at a time.
+
+The planner compares the number of chunks touching each indexed definition's changed lines with ordinary splitting. It rejects a candidate if any affected definition would span more requests on either side. An unavailable AST, excessive chunk count or invalid partition leaves the ordinary plan available. Total request count may still vary. In `chunked` mode, source used for planning stays local.
+
+For files requiring subdivision, `syntax_sides` identifies available indexes and `syntax_applied` lists the hints that changed the final plan. `syntax_notes` captures missing indexes and fallback reasons. `definition_fallback` means a proposed plan fragmented a definition further. `line_fallback` indicates a rejected partition or exhausted chunk limit.
+
 ## Python context
 
 1. Map LEFT to the base tree and RIGHT to the head tree. Read regular Python blobs by object ID. Ignore symlinks and submodules. The current checkout cannot supply snippets.
 2. Scan each candidate source for sensitive content. Parse UTF-8 in a separate Python interpreter with a three-second timeout. The parser builds an AST index of classes, decorated and nested functions, async functions, imports and direct calls. It never imports the project.
-3. Alternate candidates from both sides. Prefer the smallest enclosing definition, then direct callees and larger scopes. Match top-level local names, simple module aliases and absolute or relative imports under the root or `src/`. Ambiguous module paths are skipped. Dynamic dispatch, shadowing, re-exports and custom import hooks can defeat this heuristic.
+3. Alternate candidates from both sides. Prefer the smallest enclosing definition, then direct callees and larger scopes. Resolve qualified names, same-class calls through `self` and `cls`, and explicit absolute or relative imports under the root or `src/`. Follow up to four import hops, including package re-exports. Stop on cycles, ambiguous modules or conflicting aliases. The index suppresses many calls shadowed by function parameters and assignments. Dynamic dispatch, wildcard imports, runtime rebinding, inheritance and custom import hooks can defeat this heuristic.
 4. Include whole definitions that fit. The default allowance is 6,000 compact JSON characters for the context array, adjustable to 1–24,000. Retrieval is bounded to eight snippets per request, 32 enclosing candidates and 32 call names per side, 64 distinct source blobs per case, 256 KiB per blob and 4 MiB of tree output per revision.
 5. Record source coordinates and blob IDs in coverage. The context metadata omits snippet bodies. Findings may quote source, so treat reports as sensitive. Missing or blocked source leaves a diff-only request. Inspect `context_notes` and the actual snippet list when interpreting results.
 
@@ -44,4 +54,4 @@ Every model response must pass the schema and match the specific chunk's file an
 
 ## Remaining work
 
-The current chunker uses Git hunks and physical lines. It can separate related edits within a large function. Future work includes syntax-aware grouping, broader symbol resolution, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Future work includes caller lookup, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.

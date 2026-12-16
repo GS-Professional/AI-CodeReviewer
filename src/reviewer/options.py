@@ -5,6 +5,8 @@ from .baseline import STRATEGIES
 def add_review_options(parser):
     parser.add_argument("--strategy", choices=STRATEGIES, default="diff",
                         help="Review whole files, split large patches, or add Python context")
+    parser.add_argument("--syntax-aware", action="store_true",
+                        help="Prefer Python definition and statement boundaries in oversized hunks")
     parser.add_argument("--max-chars", type=int, default=24000, help="Patch characters per request")
     parser.add_argument("--max-context-chars", type=int, default=6000,
                         help="Additional JSON characters for Python context (1 to 24000)")
@@ -13,6 +15,8 @@ def add_review_options(parser):
 
 
 def validate_strategy(parser, args, *, offline=False):
+    if args.syntax_aware and (args.strategy == "diff" or getattr(args, "preflight", False)):
+        parser.error("--syntax-aware requires chunked or context review")
     if args.max_chars < 1 or not 1 <= args.max_context_chars <= 24000:
         parser.error("Invalid patch or context character budget")
     if args.allow_send_context and (offline or args.strategy != "context"):

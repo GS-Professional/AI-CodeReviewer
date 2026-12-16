@@ -32,7 +32,11 @@ For an approved HTTPS endpoint, set `REVIEW_API_KEY` in the environment if requi
 | `chunked` | Bounded patches with original line numbers | Cover larger changes without retrieving extra code |
 | `context` | The same chunks plus selected Python definitions | Inspect enclosing functions and direct call targets |
 
+Use `--strategy chunked --syntax-aware` to prefer Python definition and statement boundaries inside oversized hunks. The reviewer reads the pinned Python source locally and sends only the diff. This option also works with `--strategy context`.
+
 To enable context, append `--strategy context --allow-send-context` to the example. This permits source from unchanged files as well as both versions of changed files. Unsupported languages and unavailable symbols fall back to the patch. Coverage records the retrieved paths, symbols, ranges, sides, and Git blob IDs.
+
+Python lookup follows simple calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops. Dynamic dispatch and runtime changes can still make a suggested callee incorrect.
 
 The default budgets are 24,000 patch characters, 6,000 additional context JSON characters per request, 100 HTTP requests across the run, and 2,048 requested output tokens per call. Splitting can increase request count. Provider billing and token limits vary.
 
@@ -43,7 +47,7 @@ Exit code 0 means every file completed review. Exit code 2 with a JSON report me
 After [fetching the three public histories](evaluation/README.md#local-coverage-comparison), run the following without a model or API key.
 
 ```sh
-python scripts/check_pilot.py --repositories ./repos
+python scripts/check_pilot.py --repositories ./repos --syntax-aware
 ```
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.

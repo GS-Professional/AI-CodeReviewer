@@ -76,6 +76,110 @@ class ContextTests(unittest.TestCase):
         self.assertIn("adjust", {s["symbol"] for s in items if s["side"] == "RIGHT"})
         self.assertIn("inc", {s["symbol"] for s in items})
 
+    def right_callees(self):
+        self.prepare()
+        items, notes = self.context.retrieve(self.change)
+        return {(s["path"], s["symbol"]) for s in items
+                if s["side"] == "RIGHT" and s["role"] == "callee"}, notes
+
+    def test_dotted_import_and_qualified_method(self):
+        self.helper.write_text("class Tools:\n    @staticmethod\n    def adjust(x):\n        return x+1\n")
+        self.main.write_text("import pkg.helper\nvalue = pkg.helper.Tools.adjust(3)\n")
+        targets, _ = self.right_callees()
+        self.assertEqual(targets, {("src/pkg/helper.py", "Tools.adjust")})
+
+    def test_package_reexport_and_alias(self):
+        (self.pkg / "__init__.py").write_text("from .api import scale as normalise\n")
+        (self.pkg / "api.py").write_text("from .helper import adjust as scale\n")
+        self.main.write_text("from pkg import normalise as run\nvalue = run(1)\n")
+        targets, _ = self.right_callees()
+        self.assertEqual(targets, {("src/pkg/helper.py", "adjust")})
+
+    def test_relative_module_import_with_init(self):
+        (self.pkg / "__init__.py").write_text("")
+        self.main.write_text("from . import helper as tools\nvalue = tools.adjust(3)\n")
+        targets, _ = self.right_callees()
+        self.assertEqual(targets, {("src/pkg/helper.py", "adjust")})
+
+    def test_reexported_class_method(self):
+        (self.pkg / "__init__.py").write_text("from .helper import Tools\n")
+        self.helper.write_text("class Tools:\n    @classmethod\n    def make(cls):\n        return cls()\n")
+        self.main.write_text("from pkg import Tools as Factory\nvalue = Factory.make()\n")
+        targets, _ = self.right_callees()
+        self.assertEqual(targets, {("src/pkg/helper.py", "Tools.make")})
+
+    def test_cycle_and_depth_guard(self):
+        (self.pkg / "a.py").write_text("from .b import cycle\n")
+        (self.pkg / "b.py").write_text("from .a import cycle\n")
+        for i in range(5):
+            (self.pkg / f"m{i}.py").write_text(f"from .m{i+1} import distant\n")
+        self.main.write_text("from .a import cycle\nfrom .m0 import distant\ncycle()\ndistant()\n")
+        targets, notes = self.right_callees()
+        self.assertFalse(targets)
+        self.assertIn("import_cycle", notes)
+        self.assertIn("import_depth", notes)
+
+    def test_method_calls_use_enclosing_class(self):
+        self.main.write_text("class A:\n"
+                             "    def adjust(self): return 1\n"
+                             "    def run(self): return self.adjust()\n"
+                             "    @classmethod\n"
+                             "    def make(cls): return cls.build()\n"
+                             "    @classmethod\n"
+                             "    def build(cls): return cls()\n"
+                             "class B:\n    def adjust(self): return 2\n")
+        self.prepare()
+        from reviewer.diff import Change
+        # Review just the two changed call sites, like a small fragment.
+        unit = Change(self.change.path, "", frozenset({3, 5}), True)
+        items, _ = self.context.retrieve(unit)
+        targets = {s["symbol"] for s in items if s["role"] == "callee"}
+        self.assertEqual(targets, {"A.adjust", "A.build"})
+
+    def test_function_parameter_and_local_assignment_shadow_import(self):
+        self.main.write_text("from .helper import adjust\n"
+                             "def one(adjust): return adjust(1)\n"
+                             "def two(callback):\n    adjust = callback\n    return adjust(2)\n")
+        targets, _ = self.right_callees()
+        self.assertFalse(targets)
+
+    def test_conflicting_imports_are_not_guessed(self):
+        self.main.write_text("from .helper import adjust\nfrom .other import adjust\nadjust(1)\n")
+        targets, notes = self.right_callees()
+        self.assertFalse(targets)
+        self.assertIn("ambiguous_symbol", notes)
+
+    def test_syntax_aware_chunked_mode_never_attaches_other_code(self):
+        self.main.write_text("from .helper import adjust\n" +
+                             "".join(f"@decorator\ndef run{i}():\n    return adjust({i})\n" for i in range(5)))
+        self.prepare()
+        model = Mock()
+        model.complete.return_value = "[]"
+        result = review([self.change], model, 90, strategy="chunked",
+                        context=self.context, syntax_aware=True)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["coverage"][0]["syntax_sides"], ["LEFT", "RIGHT"])
+        self.assertGreater(model.complete.call_count, 2)
+        patches = []
+        for call in model.complete.call_args_list:
+            data = json.loads(call.args[0].splitlines()[-1])
+            self.assertEqual(set(data), {"path", "diff"})
+            patches.append(data["diff"])
+        for i in range(5):
+            block = f"+@decorator\n+def run{i}():\n+    return adjust({i})"
+            self.assertEqual(sum(block in patch for patch in patches), 1)
+
+    def test_syntax_planning_skips_sensitive_patch_before_reading(self):
+        self.main.write_text('password = "fake-secret-example"\n')
+        self.prepare()
+        model = Mock()
+        with patch.object(self.context, "boundaries") as access:
+            report = review([self.change], model, 35, strategy="chunked",
+                            context=self.context, syntax_aware=True)
+        access.assert_not_called()
+        model.complete.assert_not_called()
+        self.assertEqual(report["coverage"][0]["status"], "skipped_sensitive")
+
     def test_deleted_file_reads_base_only(self):
         self.main.unlink()
         self.prepare()

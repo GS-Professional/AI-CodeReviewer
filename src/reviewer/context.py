@@ -2,7 +2,7 @@
 import json
 import subprocess
 import sys
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
@@ -14,6 +14,7 @@ MAX_BLOBS = 64
 MAX_SOURCE = 256 * 1024
 MAX_SNIPPETS = 8
 MAX_CANDIDATES = 32
+MAX_IMPORT_HOPS = 4
 _PARSER = Path(__file__).with_name("_symbols.py")
 
 
@@ -23,6 +24,7 @@ class Source:
     symbols: list
     calls: list
     imports: dict
+    statements: list[int]
 
     def relevant(self, anchors):
         """Return inner definitions first, then direct calls touching changed lines."""
@@ -35,6 +37,19 @@ class Source:
 
         enclosing = sorted(filter(touches, self.symbols), key=lambda s: (s[2] - s[1], s[1]))
         return enclosing, list(filter(touches, self.calls))
+
+
+def _definition_counts(symbols, units, field):
+    """Count chunks touching each definition, ignoring empty sides.
+
+    Git emits non-overlapping hunks in line order. Between the first and last
+    touched chunk, every nonempty chunk on this side intersects the definition.
+    """
+    spans = [(min(lines), max(lines)) for unit in units if (lines := getattr(unit, field))]
+    starts = [a for a, _ in spans]
+    ends = [b for _, b in spans]
+    for _, start, end in symbols:
+        yield bisect_right(starts, end) - bisect_left(ends, start)
 
 
 def _modules(path, level, module):
@@ -109,42 +124,116 @@ class RepositoryContext:
         return result
 
     def _callee(self, files, path, source, name, notes):
-        local, _, attr = name.partition(".")
-        if local in source.imports:
-            level, module, member = source.imports[local]
+        """Follow only explicit imports, including aliases re-exported by packages."""
+        seen = set()
+        for hop in range(MAX_IMPORT_HOPS + 1):
+            if (path, name) in seen:
+                notes.add("import_cycle")
+                return None
+            seen.add((path, name))
+            matches = [symbol for symbol in source.symbols if symbol[0] == name]
+            aliases = [a for a in source.imports if name == a or name.startswith(a + ".")]
+            if len(matches) > 1 or (matches and aliases):
+                notes.add("ambiguous_symbol")
+                return None
+            if matches:
+                return path, source, matches[0]
+            if not aliases:
+                return None
+            if hop == MAX_IMPORT_HOPS:
+                notes.add("import_depth")
+                return None
+            alias = max(aliases, key=len)
+            binding = source.imports[alias]
+            if binding is None:
+                notes.add("ambiguous_symbol")
+                return None
+            level, module, member = binding
+            attr = name[len(alias):].lstrip(".")
+            # 'from pkg import child' can reference a submodule or a class.
+            # Prefer an explicit binding in pkg before trying pkg/child.py.
+            options = [(module, ".".join(filter(None, (member, attr))))]
             if member and attr:
-                module = ".".join(filter(None, (module, member)))
-            target = attr or member
-            paths = [p for p in _modules(path, level, module) if p in files]
-            if len(paths) > 1:
-                notes.add("ambiguous_module")
-            if not target or len(paths) != 1:
+                options.append((".".join(filter(None, (module, member))), attr))
+            for mod, target in options:
+                paths = [p for p in _modules(path, level, mod) if p in files]
+                if len(paths) > 1:
+                    notes.add("ambiguous_module")
+                    return None
+                if not paths or not target:
+                    continue
+                candidate = paths[0]
+                other, error = self._read(files[candidate])
+                if error:
+                    notes.add(error)
+                    return None
+                if len(options) > 1 and mod == module:
+                    if (candidate, target) in seen or (
+                        member not in other.imports and
+                        not any(s[0] == member for s in other.symbols)
+                    ):
+                        continue
+                path, source, name = candidate, other, target
+                break
+            else:
                 return None
-            path = paths[0]
-            source, error = self._read(files[path])
-            if error:
-                notes.add(error)
-                return None
-        elif not attr:
-            target = name
-        else:
-            return None
-        matches = [symbol for symbol in source.symbols if symbol[0] == target]
-        if len(matches) == 1:
-            return path, source, matches[0]
         return None
+
+    def _source(self, side, path, notes):
+        files = self._tree(self.refs[side])
+        if files is None or path not in files:
+            notes.add("tree_unavailable" if files is None else "not_regular_python")
+            return None
+        source, error = self._read(files[path])
+        if error:
+            notes.add(error)
+        return source
+
+    def prime(self, change: Change):
+        """Reserve the same planning inputs before either strategy reads imports."""
+        if change.path.endswith(".py"):
+            if change.deleted_lines:
+                self._source("LEFT", change.path, set())
+            if change.added_lines:
+                self._source("RIGHT", change.path, set())
+
+    def boundaries(self, change: Change):
+        """Map line numbers to split priorities without exposing source text."""
+        hints, notes = {}, set()
+        if not change.path.endswith(".py"):
+            return hints, ["unsupported_language"]
+        for side, anchors in (("LEFT", change.deleted_lines), ("RIGHT", change.added_lines)):
+            if not anchors:
+                continue
+            source = self._source(side, change.path, notes)
+            if source is None:
+                continue
+            ranks = dict.fromkeys(source.statements, 1)
+            ranks.update((start, 2) for _, start, _ in source.symbols)
+            hints[side] = ranks
+        return hints, sorted(notes)
+
+    def fragments_more(self, change, ordinary, proposed, sides):
+        """Reject a plan that spreads any indexed definition over more requests."""
+        for side in sides:
+            source = self._source(side, change.path, set())
+            if source is None:
+                continue
+            field = "added_lines" if side == "RIGHT" else "deleted_lines"
+            touched, _ = source.relevant(getattr(change, field))
+            previous = _definition_counts(touched, ordinary, field)
+            current = _definition_counts(touched, proposed, field)
+            if any(new > old for old, new in zip(previous, current, strict=True)):
+                return True
+        return False
 
     def _candidates(self, side, path, anchors, notes):
         if not anchors:
             return
-        files = self._tree(self.refs[side])
-        if files is None or path not in files:
-            notes.add("tree_unavailable" if files is None else "not_regular_python")
+        source = self._source(side, path, notes)
+        if source is None:
             return
-        source, error = self._read(files[path])
-        if error:
-            notes.add(error)
-            return
+        files = self.trees[self.refs[side]]
         enclosing, calls = source.relevant(anchors)
         names = list(dict.fromkeys(call[0] for call in calls))
         if max(len(enclosing), len(names)) > MAX_CANDIDATES:

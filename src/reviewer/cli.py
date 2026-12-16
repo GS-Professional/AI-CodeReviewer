@@ -26,10 +26,10 @@ def main() -> int:
     model = HTTPModel(args.endpoint, args.model, max_requests=args.max_requests,
                       max_output_tokens=args.max_output_tokens)
     context = None
-    if args.strategy == "context":
+    if args.strategy == "context" or args.syntax_aware:
         context = RepositoryContext(args.repo, base, head, args.max_context_chars)
     report = review(changes(args.repo, base, head), model, args.max_chars,
-                    strategy=args.strategy, context=context)
+                    strategy=args.strategy, context=context, syntax_aware=args.syntax_aware)
     limits = dict(max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
                   max_chars=args.max_chars, max_context_chars=args.max_context_chars)
     print(json.dumps({"base": base, "head": head, "model": args.model, "limits": limits,

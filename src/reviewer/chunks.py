@@ -3,6 +3,7 @@ import re
 
 from .diff import Change, changed_lines
 
+_HUNKS = re.compile(r"(?m)(?=^@@ -\d)")
 _HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 MAX_CHUNKS = 64
 
@@ -11,7 +12,14 @@ class ChunkLimit(ValueError):
     """A file cannot fit without dropping changes."""
 
 
-def _split_hunk(hunk: str, limit: int):
+def oversized_hunk(change: Change, limit: int) -> bool:
+    """Only a hunk that needs subdivision benefits from reading an AST."""
+    if len(change.patch) <= limit:
+        return False
+    return any(len(h) > limit for h in _HUNKS.split(change.patch)[1:])
+
+
+def _split_hunk(hunk: str, limit: int, boundaries: dict):
     """Split between physical lines, preserving Git's zero-length range convention."""
     header, _, body = hunk.partition("\n")
     match = _HEADER.match(header)
@@ -22,20 +30,33 @@ def _split_hunk(hunk: str, limit: int):
     right = int(new) + (added == "0")
     # Attach Git's no-newline marker to the line it annotates.
     lines = re.split(r"\n(?!\\ )", body.removesuffix("\n"))
+    old_ranks = boundaries.get("LEFT", {})
+    new_ranks = boundaries.get("RIGHT", {})
     index = 0
     while index < len(lines):
         start = index
         size = before = after = 0
+        preferred = None
         while index < len(lines):
             line = lines[index]
             if not line.startswith(("+", "-", " ")):
                 raise ValueError("Invalid hunk body")
+            # Remember the latest cut of highest priority, but only use it if
+            # the rest of the hunk will not fit. Keep '-' and '+' together
+            # where possible and never produce an empty fragment.
+            if boundaries and index > start and not (lines[index - 1][0] == "-" and line[0] == "+"):
+                rank = max(old_ranks.get(left + before, 0) if line[0] != "+" else 0,
+                           new_ranks.get(right + after, 0) if line[0] != "-" else 0)
+                if rank and (preferred is None or rank >= preferred[0]):
+                    preferred = (rank, index, before, after, header)
             a = before + (line[0] != "+")
             b = after + (line[0] != "-")
             candidate = f"@@ -{left - (a == 0)},{a} +{right - (b == 0)},{b} @@\n"
             if len(candidate) + size + len(line) + 1 > limit:
                 if index == start:
                     raise ChunkLimit("Single diff line exceeds budget")
+                if preferred is not None:
+                    _, index, before, after, header = preferred
                 break
             size += len(line) + 1
             before, after = a, b
@@ -47,13 +68,13 @@ def _split_hunk(hunk: str, limit: int):
         right += after
 
 
-def split_change(change: Change, limit: int) -> list[Change]:
+def split_change(change: Change, limit: int, *, boundaries: dict | None = None) -> list[Change]:
     if limit < 1:
         raise ValueError("Invalid patch budget")
     if len(change.patch) <= limit:
         return [change]
     # The prompt supplies the literal path independently of Git's file header.
-    hunks = re.split(r"(?m)(?=^@@ -\d)", change.patch)[1:]
+    hunks = _HUNKS.split(change.patch)[1:]
     if not hunks:
         raise ChunkLimit("No hunk boundaries")
     chunks = []
@@ -75,7 +96,7 @@ def split_change(change: Change, limit: int) -> list[Change]:
             flush(buffer)
             buffer = ""
         if len(hunk) > limit:
-            for fragment in _split_hunk(hunk, limit):
+            for fragment in _split_hunk(hunk, limit, boundaries or {}):
                 flush(fragment)
         else:
             buffer += hunk
