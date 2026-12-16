@@ -141,3 +141,7 @@ The reviewer replaces the quote fields with a `citations` object. Its `patch_sha
 ## Remaining work
 
 Large functions and edits in separate hunks may still span several requests. Future work includes broader language support, independently verified held-out cases, model comparisons, specialized review agents, semantic checks on defect claims, semantic deduplication and GitHub integration.
+
+## Offline source-integrity audit
+
+Run `python -m reviewer.audit review.json --repo /path/to/repo` for a citation-enabled CLI report. The audit re-resolves both immutable commits, reads their bounded diffs, and checks each anchor's exact line digest. For whole-file review it also recomputes the patch fingerprint; for chunked review it checks association with a recorded successful chunk, without reconstructing that chunk. Supporting citations must match recorded snippet metadata and a line in the correct pinned Git blob. It reads at most 64 distinct side/path sources of at most 256 KiB each, and accepts CLI reports up to 64 MiB. It returns counts and the report fingerprint without sending code or invoking a model. A successful audit is not proof of report authenticity, prompt reconstruction, complete coverage or defect correctness. The complete flag is reported as supplied, and an empty finding list checks zero citations.
