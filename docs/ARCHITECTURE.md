@@ -12,7 +12,7 @@ flowchart TD
     D -->|chunked or context| F["Partition hunks and verify anchors"]
     E -->|Too large| S
     F -->|Cannot fit| S
-    F -->|context| G["Read Python definitions from Git blobs"]
+    F -->|context| G["Read Python definitions and optional callers"]
     E -->|Fits| H["Request model review"]
     F -->|chunked| H
     G --> H
@@ -48,10 +48,22 @@ For files requiring subdivision, `syntax_sides` identifies available indexes and
 
 These controls limit work and data exposure. The parser process is not a security sandbox. Review only approved repositories with trusted local Git configuration.
 
+### Optional caller lookup
+
+With `--strategy context --include-callers`, the reviewer builds a reverse index lazily, once per revision. It reserves source needed by the chunk planner first, then changed files. Sensitive changes are excluded on both sides. The existing path, content, size, parser and consent checks apply to additional source as well.
+
+Each call goes through the forward resolver. A reverse lookup matches the resolved definition by repository path, qualified name and definition start line. An identical name in another file cannot establish a match by itself. Recursive calls within the same definition and calls already on the current patch's changed lines are omitted. Method edits normally target that method alone. Changes to `__init__` can also retrieve constructor calls.
+
+The scan prioritizes changed files and neighboring package files before other sources. It considers up to 20 files and 24 distinct blobs per revision, including blobs read during import resolution. It examines up to 256 call expressions per file and 2,048 per revision. The existing 64-blob case limit remains in force. The index retains up to eight sites per definition and favors examples from different files. Dynamic calls, instance types, inheritance, conditional imports and runtime rebinding remain incomplete.
+
+The context packer offers up to two sites per side. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
+
+Inspect `caller_scan.LEFT` and `caller_scan.RIGHT` for eligible and scanned files, calls examined, resolutions before deduplication, and notes on resource limits or unresolved inputs. `caller_scan_partial` in a chunk indicates scan limits or skipped inputs. A side can be absent if no indexed definition was reached. File completion measures patch review independently of caller coverage.
+
 ## Validation and reliability
 
 Every model response must pass the schema and match the specific chunk's file and changed lines. Context alone cannot authorize a finding. Failed chunks make the file incomplete. Valid findings from other chunks survive. The adapter shares one HTTP request budget across chunks and retries, including all cases in a live evaluation. Usage can be missing and failed requests can incur charges.
 
 ## Remaining work
 
-Large functions and edits in separate hunks may still span several requests. Future work includes caller lookup, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Future work includes instance-type resolution, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.

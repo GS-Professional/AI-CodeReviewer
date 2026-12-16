@@ -124,13 +124,20 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000,
     started = time.monotonic()
     # Reserve AST inputs before following any imports. Keep just one file's
     # expanded chunk list in memory at a time.
+    include_callers = strategy == "context" and context.include_callers
     planned = set()
+    if strategy == "context":
+        context.exclude_sensitive(changes)
     if syntax_aware:
         for change in changes:
             if (change.reviewable and oversized_hunk(change, max_chars)
                     and not sensitive_diff(change.path, change.patch)):
                 context.prime(change)
                 planned.add(change.path)
+    if include_callers:
+        for change in changes:
+            if change.reviewable and change.path not in planned and change.path not in context.blocked:
+                context.prime(change)
     for change in changes:
         metadata = {}
         planner = context if change.path in planned else None
@@ -154,6 +161,8 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000,
                     detail["context_notes"] = notes
                 row["chunks"].append(detail)
         coverage.append(row)
-    return {"strategy": strategy, "syntax_aware": syntax_aware, "findings": findings, "coverage": coverage,
+    return {"strategy": strategy, "syntax_aware": syntax_aware, "include_callers": include_callers,
+            "caller_scan": context.caller_stats() if include_callers else {},
+            "findings": findings, "coverage": coverage,
             "complete": all(c["status"] == "reviewed" for c in coverage),
             "elapsed_seconds": time.monotonic() - started}

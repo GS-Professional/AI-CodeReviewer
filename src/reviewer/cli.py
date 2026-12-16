@@ -27,7 +27,8 @@ def main() -> int:
                       max_output_tokens=args.max_output_tokens)
     context = None
     if args.strategy == "context" or args.syntax_aware:
-        context = RepositoryContext(args.repo, base, head, args.max_context_chars)
+        context = RepositoryContext(args.repo, base, head, args.max_context_chars,
+                                    include_callers=args.include_callers)
     report = review(changes(args.repo, base, head), model, args.max_chars,
                     strategy=args.strategy, context=context, syntax_aware=args.syntax_aware)
     limits = dict(max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
