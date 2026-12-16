@@ -3,7 +3,10 @@ import json
 from pathlib import Path
 from .diff import changes, revision
 from .baseline import review
+from .context import RepositoryContext
+from .options import add_review_options, validate_strategy
 from .model import HTTPModel
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Review two immutable Git commits")
@@ -14,14 +17,23 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--max-requests", type=int, default=100)
     parser.add_argument("--max-output-tokens", type=int, default=2048)
-    parser.add_argument("--max-chars", type=int, default=24000)
+    add_review_options(parser)
     parser.add_argument("--allow-send-code", action="store_true", required=True,
                         help="Explicitly authorize sending Git diff content to the configured endpoint")
     args = parser.parse_args()
+    validate_strategy(parser, args)
     base, head = revision(args.repo, args.base), revision(args.repo, args.head)
-    model = HTTPModel(args.endpoint, args.model, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens)
-    report = review(changes(args.repo, base, head), model, args.max_chars)
-    print(json.dumps({"base": base, "head": head, "model": args.model, "limits": {"max_requests": args.max_requests, "max_output_tokens": args.max_output_tokens, "max_chars": args.max_chars}, "usage": model.stats(), **report}, indent=2))
+    model = HTTPModel(args.endpoint, args.model, max_requests=args.max_requests,
+                      max_output_tokens=args.max_output_tokens)
+    context = None
+    if args.strategy == "context":
+        context = RepositoryContext(args.repo, base, head, args.max_context_chars)
+    report = review(changes(args.repo, base, head), model, args.max_chars,
+                    strategy=args.strategy, context=context)
+    limits = dict(max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
+                  max_chars=args.max_chars, max_context_chars=args.max_context_chars)
+    print(json.dumps({"base": base, "head": head, "model": args.model, "limits": limits,
+                      "usage": model.stats(), **report}, indent=2))
     return 0 if report["complete"] else 2
 
 if __name__ == "__main__":

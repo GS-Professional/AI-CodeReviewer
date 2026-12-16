@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from .diff import revision, changes
 from .baseline import review
+from .context import RepositoryContext
+from .options import add_review_options, validate_strategy
 from .model import HTTPModel
 from .metrics import score
 from .identity import fingerprint
@@ -53,17 +55,22 @@ def prepare(cases, repositories: Path):
         prepared.append((case, expected, diff))
     return prepared
 
-def evaluate(cases, repositories: Path, model, max_chars=24000):
+def evaluate(cases, repositories: Path, model, max_chars=24000, *,
+             strategy="diff", max_context_chars=6000):
     rows = []
     for case, expected, diff in prepare(cases, repositories):
         ident, base, head = case["id"], case["base"], case["head"]
-        report = review(diff, model, max_chars)
+        context = None
+        if strategy == "context":
+            context = RepositoryContext(repositories / case["repository"], base, head, max_context_chars)
+        report = review(diff, model, max_chars, strategy=strategy, context=context)
         predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
         rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
     if not rows:
         raise ValueError("Empty benchmark")
     tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
-    return {"manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
+    return {"strategy": strategy, "max_chars": max_chars, "max_context_chars": max_context_chars,
+            "manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
             "micro": {"tp": tp, "fp": fp, "fn": fn,
                       "precision": tp/(tp+fp) if tp+fp else None,
                       "recall": tp/(tp+fn) if tp+fn else None,
@@ -81,9 +88,11 @@ def main():
     modes.add_argument("--no-findings-control", action="store_true")
     p.add_argument("--max-requests", type=int, default=100)
     p.add_argument("--max-output-tokens", type=int, default=2048)
-    p.add_argument("--max-chars", type=int, default=24000)
+    add_review_options(p)
     p.add_argument("--allow-send-code", action="store_true")
     a = p.parse_args()
+    validate_strategy(p, a, offline=a.preflight or a.no_findings_control)
+    options = dict(strategy=a.strategy, max_context_chars=a.max_context_chars)
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)
@@ -93,14 +102,14 @@ def main():
         if a.endpoint or a.model or a.allow_send_code:
             p.error("Offline control does not accept inference options")
         control = NoFindingsControl()
-        result = evaluate(cases, a.repositories, control, a.max_chars)
+        result = evaluate(cases, a.repositories, control, a.max_chars, **options)
         print(json.dumps({"mode": "no-findings-control", "inference_requests": 0,
                           "control_calls": control.calls, **result}, indent=2))
         return 0 if result["complete_cases"] == len(result["cases"]) else 2
     if not (a.endpoint and a.model and a.allow_send_code):
         p.error("Live evaluation requires --endpoint, --model and --allow-send-code")
     model = HTTPModel(a.endpoint, a.model, max_requests=a.max_requests, max_output_tokens=a.max_output_tokens)
-    result = evaluate(cases, a.repositories, model, a.max_chars)
+    result = evaluate(cases, a.repositories, model, a.max_chars, **options)
     print(json.dumps({"mode": "live-model", "model": a.model, "limits": {"max_requests": a.max_requests, "max_output_tokens": a.max_output_tokens, "max_chars": a.max_chars}, "usage": model.stats(), **result}, indent=2))
     return 0 if result["complete_cases"] == len(result["cases"]) else 2
 

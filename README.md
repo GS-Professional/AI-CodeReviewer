@@ -1,21 +1,51 @@
 # AI-CodeReviewer
 
-Evaluation-driven AI code review. Phase 1 is a diff-only baseline, not a production reviewer.
+A Python CLI that reviews changes between two Git commits using an OpenAI-compatible model. Each finding must point to a line the patch added or removed. The JSON report records which files were reviewed, skipped, or failed, so a partial review is visible even when the model returns no findings.
 
-## Quick start
+**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
 
-Requires Python 3.11+ and Git.
+## Run locally
+
+Python 3.11+ and Git are required. The package has no third-party runtime dependencies.
 
 ```sh
 python -m pip install -e .
 python -m unittest discover -s tests -v
-ai-review BASE HEAD --repo /path/to/repo --endpoint http://localhost:11434/v1/chat/completions --model YOUR_MODEL --allow-send-code
+ai-review --help
 ```
 
-For an approved remote OpenAI-compatible endpoint, set REVIEW_API_KEY in your environment. Do not send private code or secrets without authorization. A conservative sensitive-file/diff guard blocks common secret patterns but cannot guarantee confidentiality. Findings have LEFT (removed) or RIGHT (added) line anchors. The command emits JSON and returns exit code 2 when any file was skipped or failed. It never publishes comments or executes reviewed code.
+With an approved chat-completions server running locally, replace the model name and repository path below.
 
-See [architecture](docs/ARCHITECTURE.md) and [evaluation](evaluation/README.md). No live-model benchmark results yet.
+```sh
+ai-review HEAD~1 HEAD --repo /path/to/repo \
+  --endpoint http://localhost:11434/v1/chat/completions \
+  --model YOUR_MODEL --allow-send-code > review.json
+```
 
-## Resource limits
+For an approved HTTPS endpoint, set `REVIEW_API_KEY` in the environment if required. Only use trusted local Git configurations and code you are authorized to share. The sensitive-content check is best effort. The CLI does not import or run the reviewed code, post comments, or apply edits.
 
-Use trusted local Git configuration and approved non-sensitive code. Oversized diffs are skipped and reported. Requests and requested output tokens are bounded, not hard monetary caps. See [Phase 1 status](docs/PHASE1_STATUS.md).
+## Choose a review strategy
+
+| `--strategy` | What the model receives | When to use it |
+| --- | --- | --- |
+| `diff` (default) | One complete patch per eligible file | Reproduce the Phase 1 baseline |
+| `chunked` | Bounded patches with original line numbers | Cover larger changes without retrieving extra code |
+| `context` | The same chunks plus selected Python definitions | Inspect enclosing functions and direct call targets |
+
+To enable context, append `--strategy context --allow-send-context` to the example. This permits source from unchanged files as well as both versions of changed files. Unsupported languages and unavailable symbols fall back to the patch. Coverage records the retrieved paths, symbols, ranges, sides, and Git blob IDs.
+
+The default budgets are 24,000 patch characters, 6,000 additional context JSON characters per request, 100 HTTP requests across the run, and 2,048 requested output tokens per call. Splitting can increase request count. Provider billing and token limits vary.
+
+Exit code 0 means every file completed review. Exit code 2 with a JSON report means at least one file was skipped or failed. A complete review can still miss defects.
+
+## Reproduce the offline comparison
+
+After [fetching the three public histories](evaluation/README.md#local-coverage-comparison), run the following without a model or API key.
+
+```sh
+python scripts/check_pilot.py --repositories ./repos
+```
+
+On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
+
+See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).

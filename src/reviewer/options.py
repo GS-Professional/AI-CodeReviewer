@@ -1,0 +1,21 @@
+"""Shared review strategy and consent rules for the CLI and benchmark."""
+from .baseline import STRATEGIES
+
+
+def add_review_options(parser):
+    parser.add_argument("--strategy", choices=STRATEGIES, default="diff",
+                        help="Review whole files, split large patches, or add Python context")
+    parser.add_argument("--max-chars", type=int, default=24000, help="Patch characters per request")
+    parser.add_argument("--max-context-chars", type=int, default=6000,
+                        help="Additional JSON characters for Python context (1 to 24000)")
+    parser.add_argument("--allow-send-context", action="store_true",
+                        help="Authorize sending source beyond the diff, including unchanged files")
+
+
+def validate_strategy(parser, args, *, offline=False):
+    if args.max_chars < 1 or not 1 <= args.max_context_chars <= 24000:
+        parser.error("Invalid patch or context character budget")
+    if args.allow_send_context and (offline or args.strategy != "context"):
+        parser.error("--allow-send-context is only used with live --strategy context")
+    if args.strategy == "context" and not offline and not args.allow_send_context:
+        parser.error("Repository context can include unchanged code. Supply --allow-send-context to authorize it.")
