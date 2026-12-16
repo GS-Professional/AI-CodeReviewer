@@ -16,7 +16,7 @@ flowchart TD
     E -->|Fits| H["Request model review"]
     F -->|chunked| H
     G --> H
-    H --> I{"Valid findings for this patch?"}
+    H --> I{"Valid findings and requested citations?"}
     I -->|Retry available| H
     I -->|Valid or exhausted| J["Aggregate findings and coverage"]
     S --> J
@@ -106,6 +106,38 @@ For an indirect test, `call_start` and `call_end` locate the call in the test. T
 
 Every model response must pass the schema and match the specific chunk's file and changed lines. Context alone cannot authorize a finding. Failed chunks make the file incomplete. Valid findings from other chunks survive. The adapter shares one HTTP request budget across chunks and retries, including all cases in a live evaluation. Usage can be missing and failed requests can incur charges.
 
+### Source citation checks
+
+`--verify-citations` works with all three strategies in the review CLI and the evaluation runner. It leaves the baseline response format unchanged when omitted. When enabled, each model finding must include an explicit `side` and a `quote` string alongside the usual fields. The explanation stays in `evidence`. An empty findings array remains valid.
+
+For example, assume the changed line in `price.py` is `    return n - 1` and the first context snippet contains an assertion on line 21. A model could return the following response.
+
+```json
+[
+  {
+    "path": "price.py",
+    "side": "RIGHT",
+    "line": 2,
+    "category": "correctness",
+    "severity": "medium",
+    "message": "The price adjustment subtracts one instead of adding it.",
+    "evidence": "For input 2 the new expression returns 1, while the test expects 3.",
+    "quote": "    return n - 1",
+    "support": [
+      {"snippet": 1, "line": 21, "quote": "    assert price(2) == 3"}
+    ]
+  }
+]
+```
+
+The changed-line parser supplies the coordinates and source text from the exact patch chunk. It removes one diff marker and the line ending. Quotes must match a whole nonblank line, including indentation and trailing whitespace. The verifier treats LF and CRLF as line endings. It never consults the working tree or loads additional code.
+
+Each optional `support` entry uses a one-based snippet index and an absolute file line. The verifier checks the text and derives the path, side, symbol, role and blob ID from the supplied snippet. It accepts at most three distinct supporting locations. Overlapping snippets cannot count the same path, side and line twice. Context cannot substitute for the changed-line quote.
+
+The verifier checks every finding before deduplication. It rejects duplicate JSON fields, missing quotes, invented text and out-of-range references. A failed response consumes a validation attempt. The retry prompt includes a fixed error code and excludes the rejected response. The report records citation error codes in `coverage[].citation_errors` for the whole-file strategy and `coverage[].chunks[].citation_errors` for split strategies. A response that exhausts validation attempts contributes no findings. Valid sibling chunks still contribute their results.
+
+The reviewer replaces the quote fields with a `citations` object. Its `patch_sha256` uses the same canonical JSON fingerprint as chunk coverage. Each `line_sha256` hashes the UTF-8 source line without its terminator. Each supporting record carries the source coordinates above. The message and evidence may still contain quoted source, so reports remain sensitive. Citation checks cannot establish whether a branch runs, a test passes or a claimed defect exists.
+
 ## Remaining work
 
-Large functions and edits in separate hunks may still span several requests. Future work includes broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Future work includes broader language support, independently verified held-out cases, model comparisons, specialized review agents, semantic checks on defect claims, semantic deduplication and GitHub integration.

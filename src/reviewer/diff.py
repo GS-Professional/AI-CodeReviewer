@@ -71,8 +71,8 @@ def git(repo: Path, *args: str, max_bytes: int = 1_048_576, timeout: float = 60)
 def revision(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
-def changed_lines(patch: str) -> tuple[frozenset[int], frozenset[int]]:
-    added, deleted = set(), set()
+def iter_changed_lines(patch: str):
+    """Yield the side, absolute number and source text for each changed line."""
     old = new = old_remaining = new_remaining = 0
     for line in patch.split("\n"):
         match = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
@@ -80,11 +80,11 @@ def changed_lines(patch: str) -> tuple[frozenset[int], frozenset[int]]:
             old, new = int(match[1]), int(match[3])
             old_remaining, new_remaining = int(match[2] or 1), int(match[4] or 1)
         elif line.startswith("+") and new_remaining:
-            added.add(new)
+            yield "RIGHT", new, line[1:].removesuffix("\r")
             new += 1
             new_remaining -= 1
         elif line.startswith("-") and old_remaining:
-            deleted.add(old)
+            yield "LEFT", old, line[1:].removesuffix("\r")
             old += 1
             old_remaining -= 1
         elif line.startswith(" ") and old_remaining and new_remaining:
@@ -92,6 +92,12 @@ def changed_lines(patch: str) -> tuple[frozenset[int], frozenset[int]]:
             new += 1
             old_remaining -= 1
             new_remaining -= 1
+
+
+def changed_lines(patch: str) -> tuple[frozenset[int], frozenset[int]]:
+    added, deleted = set(), set()
+    for side, line, _ in iter_changed_lines(patch):
+        (added if side == "RIGHT" else deleted).add(line)
     return frozenset(added), frozenset(deleted)
 
 def added_lines(patch: str) -> frozenset[int]:
