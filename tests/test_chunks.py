@@ -1,9 +1,10 @@
 import json
 import random
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from reviewer.baseline import review
+from reviewer.context import RepositoryContext, Source
 from reviewer.chunks import ChunkLimit, split_change
 from reviewer.diff import Change, changed_lines
 
@@ -61,6 +62,63 @@ class ChunkTests(unittest.TestCase):
             old, new = 60 - lines.count("+y\n"), 60 - lines.count("-x\n")
             patch = f"@@ -200,{old} +303,{new} @@ class Item:\n" + "".join(lines)
             self.assert_partition(change(patch), rng.randint(32, 120))
+
+    def test_prefer_definitions_then_statements_on_both_sides(self):
+        for side, prefix, header, field in [
+            ("RIGHT", "+", "@@ -0,0 +1,12 @@", "added_lines"),
+            ("LEFT", "-", "@@ -1,12 +0,0 @@", "deleted_lines"),
+        ]:
+            file = change(header + "\n" + (prefix + "abcde\n") * 12)
+            hints = {side: {4: 2, 6: 1, 9: 1}}
+            units = split_change(file, 61, boundaries=hints)
+            self.assertEqual([sorted(getattr(c, field)) for c in units],
+                             [[1, 2, 3], [4, 5, 6, 7, 8], [9, 10, 11, 12]])
+            self.assertTrue(all(len(c.patch) <= 61 for c in units))
+
+    def test_boundary_overhead_falls_back_when_chunk_cap_reached(self):
+        file = change("@@ -0,0 +1,12 @@\n" + "+abcde\n" * 12)
+        index, model = Mock(), Mock()
+        index.boundaries.return_value = {"RIGHT": {4: 2, 6: 1, 9: 1}}, []
+        model.complete.return_value = "[]"
+        with patch("reviewer.chunks.MAX_CHUNKS", 2):
+            report = review([file], model, 61, strategy="chunked", context=index, syntax_aware=True)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["coverage"][0]["syntax_notes"], ["line_fallback"])
+        self.assertEqual(model.complete.call_count, 2)
+        index.retrieve.assert_not_called()
+
+    def test_fragmentation_guard_keeps_ordinary_plan(self):
+        file = change("@@ -0,0 +1,12 @@\n" + "+abcde\n" * 12)
+        index = RepositoryContext(None, "base", "head")
+        source = Source([], [("outer", 1, 6), ("outer.inner", 4, 6)], [], {}, [9])
+        model = Mock()
+        model.complete.return_value = "[]"
+        with patch.object(index, "_source", return_value=source):
+            report = review([file], model, 61, strategy="chunked", context=index, syntax_aware=True)
+        self.assertEqual(report["coverage"][0]["syntax_notes"], ["definition_fallback"])
+        self.assertEqual(model.complete.call_count, 2)
+
+    def test_whole_hunks_need_no_ast(self):
+        index, model = Mock(), Mock()
+        model.complete.return_value = "[]"
+        report = review([self.file], model, 42, strategy="chunked", context=index, syntax_aware=True)
+        self.assertTrue(report["complete"])
+        index.prime.assert_not_called()
+        index.boundaries.assert_not_called()
+
+    def test_mixed_ast_splits_preserve_exact_anchor_partition(self):
+        rng = random.Random(901)
+        for _ in range(100):
+            lines = [rng.choice(["-x\n", "+é\n", " both\n"]) for _ in range(45)]
+            old, new = 45 - lines.count("+é\n"), 45 - lines.count("-x\n")
+            file = change(f"@@ -7,{old} +18,{new} @@\n" + "".join(lines))
+            hints = {side: {i: rng.randrange(3) for i in range(70)} for side in ("LEFT", "RIGHT")}
+            limit = rng.randint(34, 95)
+            units = split_change(file, limit, boundaries=hints)
+            self.assertTrue(all(len(c.patch) <= limit for c in units))
+            for field in ("added_lines", "deleted_lines"):
+                self.assertEqual(sorted(getattr(file, field)),
+                                 sorted(i for unit in units for i in getattr(unit, field)))
 
     def test_reject_cross_chunk_anchor_and_preserve_valid_chunk(self):
         model = Mock()
