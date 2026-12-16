@@ -1,20 +1,96 @@
 # AI-CodeReviewer
 
-A Python CLI that reviews changes between two Git commits using an OpenAI-compatible model. Each finding must point to a line the patch added or removed. The JSON report records which files were reviewed, skipped, or failed, so a partial review is visible even when the model returns no findings.
+**Repository-aware, evidence-grounded AI code review.**
 
-**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions, call sites and related tests from the exact commits under review. It can also check model-provided source quotes against the exact review input. The project is experimental. Live defect-detection quality has yet to be measured.
+AI-CodeReviewer is an experimental Python CLI for reviewing changes between two Git commits with an OpenAI-compatible language model. Instead of sending an entire repository to a model, it selects bounded diffs and relevant source context, validates findings against changed lines, and produces a structured report with explicit coverage and provenance.
 
-## Run locally
+The long-term goal is an agentic reviewer that can investigate code across files, ground its conclusions in reproducible evidence, and eventually integrate with pull-request workflows. The current implementation is a deterministic review pipeline with optional repository retrieval and citation checking, not yet a fully autonomous multi-agent system.
 
-Python 3.11+ and Git are required. The package has no third-party runtime dependencies.
+**Status:** Phase 1 engineering foundation implemented; Phase 2 repository-aware review and evidence verification in progress. Live defect-detection quality is not yet established.
+
+## Why this project?
+
+A diff-only reviewer may miss a regression caused by a changed function's callers, an inherited method, or a test that documents an assumption. Conversely, sending indiscriminate context can increase cost and produce misleading findings. This project explores bounded, revision-aware retrieval and measurable review quality while preserving a simple diff-only baseline for comparison.
+
+## Features
+
+| Capability | Implementation |
+| --- | --- |
+| Git ingestion | Resolve immutable base/head commits; track added and removed lines |
+| Review strategies | Whole-file diff, bounded chunks, repository-aware context |
+| Python source analysis | AST-based definitions, imports, explicit re-exports and call resolution |
+| Call graph heuristics | Constructors, annotations, self/cls, inherited methods and zero-argument super |
+| Related tests | Direct call or one intermediate helper; never executes reviewed tests |
+| Evidence validation | Strict finding schema, changed-line anchors, optional exact source citations |
+| Source integrity audit | Recheck citation digests and supporting Git blobs offline |
+| Resource limits | Patch, context, source scan, request, output and retry budgets |
+| Privacy | Explicit permission for diff/context transmission; best-effort sensitive-content filtering |
+| Evaluation | Pinned pilot cases, offline controls, location metrics and human adjudication |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["CLI or evaluation runner"] --> B["Resolve base and head commits"]
+    B --> C["Read bounded Git patches"]
+    C --> D{"Eligible and within limits?"}
+    D -->|No| K["Record skipped file"]
+    D -->|Yes| E{"Review strategy"}
+    E -->|Diff| F["Whole-file patch"]
+    E -->|Chunked| G["Bounded patch planner"]
+    E -->|Context| G
+    G --> H{"Retrieve context?"}
+    H -->|Yes| I["Revision-pinned Python AST and call index"]
+    H -->|No| J["Build review prompt"]
+    I --> J
+    F --> J
+    J --> L["OpenAI-compatible model adapter"]
+    L --> M{"Validate findings"}
+    M -->|Retry available| L
+    M -->|Accepted or exhausted| N["Aggregate findings and coverage"]
+    K --> N
+    N --> O["JSON report"]
+    O --> P["Offline citation audit"]
+    O --> Q["Evaluation and human adjudication"]
+```
+
+### Repository context
+
+```mermaid
+flowchart LR
+    A["Changed lines"] --> B["Base revision: LEFT"]
+    A --> C["Head revision: RIGHT"]
+    B --> D["Read pinned source blobs"]
+    C --> D
+    D --> E["Bounded Python AST index"]
+    E --> F["Enclosing definitions and callees"]
+    E --> G["Reverse caller index"]
+    G --> H["Direct and one-helper tests"]
+    F --> I["Context budget and provenance"]
+    G --> I
+    H --> I
+    I --> J["Review request"]
+```
+
+The planner preserves original line numbers. Optional syntax-aware splitting prefers Python definition and statement boundaries, falling back to ordinary splitting when a candidate worsens definition fragmentation or exceeds limits. Context retrieval uses the correct Git revision for each side, never the current working tree. Static inference is intentionally conservative: unresolved, ambiguous or unsupported constructs can fall back to diff-only review.
+
+Each response must satisfy the finding schema and point to a changed line in its own patch. With citation verification enabled, the model must also quote the exact changed source line; up to three supporting lines may be cited from context supplied to that request. Reports retain hashes and coordinates rather than storing separate quote fields. Model reasoning itself still requires independent judgment.
+
+See [detailed architecture](docs/ARCHITECTURE.md) for retrieval algorithms, dispatch, scan budgets and fallback behavior.
+
+## Quick start
+
+Requirements: Python 3.11+, Git, and access to an approved OpenAI-compatible chat-completions endpoint. No third-party Python runtime dependencies are required.
 
 ```sh
+git clone https://github.com/GS-Professional/AI-CodeReviewer.git
+cd AI-CodeReviewer
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ai-review --help
 ```
 
-With an approved chat-completions server running locally, replace the model name and repository path below.
+### Baseline review
 
 ```sh
 ai-review HEAD~1 HEAD --repo /path/to/repo \
@@ -22,70 +98,125 @@ ai-review HEAD~1 HEAD --repo /path/to/repo \
   --model YOUR_MODEL --allow-send-code > review.json
 ```
 
-For an approved HTTPS endpoint, set `REVIEW_API_KEY` in the environment if required. Only use trusted local Git configurations and code you are authorized to share. The sensitive-content check is best effort. The CLI does not import or run the reviewed code, post comments, or apply edits.
+The endpoint must already be running. For an approved HTTPS provider, set the environment variable `REVIEW_API_KEY` if required. Do not put API keys into the repository.
 
-## Choose a review strategy
-
-| `--strategy` | What the model receives | When to use it |
-| --- | --- | --- |
-| `diff` (default) | One complete patch per eligible file | Reproduce the Phase 1 baseline |
-| `chunked` | Bounded patches with original line numbers | Cover larger changes without retrieving extra code |
-| `context` | The same chunks plus selected Python definitions | Inspect enclosing functions and direct call targets |
-
-Use `--strategy chunked --syntax-aware` to prefer Python definition and statement boundaries inside oversized hunks. The reviewer reads the pinned Python source locally and sends only the diff. This option also works with `--strategy context`.
-
-To enable context, append `--strategy context --allow-send-context` to the example. This permits source from unchanged files as well as both versions of changed files. Unsupported languages and unavailable symbols fall back to the patch. Coverage records the retrieved paths, symbols, ranges, sides, and Git blob IDs.
-
-Add `--include-callers` to a context review to see how other code uses a changed function. For example, when a helper changes its return type, its callers can show whether another module expects a string or a tuple. This option can send call sites from unchanged files. It uses the same context allowance and requires both existing consent flags.
+### Repository-aware review
 
 ```sh
 ai-review HEAD~1 HEAD --repo /path/to/repo \
   --strategy context --syntax-aware --include-callers \
+  --include-tests --test-depth 2 --verify-citations \
   --endpoint http://localhost:11434/v1/chat/completions \
   --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
 ```
 
-Use `--include-tests` when the expected behavior matters. A caller snippet might show only `result = runner.invoke(...)`. The full test can show what the next lines assert about the result. The reviewer looks for Python tests that call the changed definition and includes up to one complete test per revision per chunk. It never executes the tests.
+| Option | Purpose |
+| --- | --- |
+| `--strategy diff` | Default: one whole patch per eligible file |
+| `--strategy chunked` | Split large patches into bounded requests |
+| `--strategy context` | Add selected Python source to patch chunks |
+| `--syntax-aware` | Prefer definition and statement boundaries |
+| `--include-callers` | Retrieve resolved caller examples |
+| `--include-tests` | Retrieve related full test definitions |
+| `--test-depth 2` | Permit one helper between test and target; default is direct calls |
+| `--verify-citations` | Require exact changed-line quotes and validate optional support |
+
+Context retrieval requires separate consent because unchanged source can be transmitted. Syntax-aware planning in chunked mode keeps planning source local.
+
+### Offline source audit
 
 ```sh
-ai-review HEAD~1 HEAD --repo /path/to/repo \
-  --strategy context --include-tests \
-  --endpoint http://localhost:11434/v1/chat/completions \
-  --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
+python -m reviewer.audit review.json --repo /path/to/repo
 ```
 
-The option can send unchanged test code, including decorators and parameter values. Combine it with `--include-callers` to see other uses within the same scan and context limits. Look for `role` set to `test` in the chunk metadata. The fields `call_start` and `call_end` identify the matching call inside that test.
+For citation-enabled CLI reports, this checks anchor digests against the actual diff between the pinned commits and supporting lines against the revision-specific Git blobs. It also checks linkage to recorded successful chunks, snippet coordinates and metadata. It does not call a model, execute repository code, reconstruct the original chunk prompts, authenticate the report, or establish that a finding is correct. An empty report checks zero citations.
 
-By default, `--include-tests` looks for direct calls. Add `--test-depth 2` to include tests that reach the change through one helper. For example, Click’s `test_runner` calls `CliRunner.invoke`, which calls `CliRunner.get_default_prog_name`. The reviewer can now retrieve that test when the last method changes. The `via` field records the helper and its call location. Direct examples take priority. The deeper search shares the existing scan limits, so it can visit fewer test files.
+## Review output and limits
 
-Check `caller_scan` for each revision's file count and limits. A missing caller can mean the index ran out of space, the language feature was unsupported, or the call did not fit in the prompt. Findings must still point to a changed line.
+| Report field | Meaning |
+| --- | --- |
+| `base`, `head` | Immutable Git commit identifiers |
+| `strategy` and feature flags | Selected review configuration |
+| `findings` | Validated path, side, line, category, severity, message and evidence |
+| `citations` (optional per finding) | Patch and line hashes plus supporting source provenance |
+| `coverage` | Reviewed, skipped or failed files and optional chunk-level metadata |
+| `caller_scan` | Scan counts and limits for caller/test retrieval |
+| `usage`, `limits` | Provider usage and configured resource limits |
+| `complete` | Whether every file completed review |
 
-Python lookup follows direct calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops.
+Exit code 0 indicates every file completed review; 2 with a JSON report indicates at least one skipped or failed file. Completion does not imply that all defects were detected.
 
-For a call such as `runner.invoke()`, the reviewer can use an earlier `runner = CliRunner()` assignment or a parameter annotation to find `CliRunner.invoke`. It also recognizes inline calls such as `Markup(text).striptags()`. The report records that evidence in `receiver_hint`. The class and method must both resolve in the same Git revision.
+Default limits are 24,000 patch characters, 6,000 extra context JSON characters, 100 HTTP requests per run and 2,048 requested output tokens per call. Splitting and retries can increase model calls. Provider usage can be unavailable.
 
-For inherited methods the reviewer follows Python’s method resolution order. If `Child` overrides `send`, a call to `self.send()` inside `Child` points to the override, while `super().send()` looks for the next implementation. The `dispatch` field identifies the starting class and the position of the inherited method. Lookup skips uncertain inheritance chains. Runtime subclasses and factory return types can still lead to missing or incorrect matches.
+Only review approved repositories with trusted local Git configuration. Diffs, snippets and even report explanations can contain sensitive source. Filtering is best effort; prompts treat code as untrusted data, but this is not a security sandbox or a guarantee against prompt injection. The reviewer does not post comments, edit files, import reviewed code or execute reviewed tests.
 
-The default budgets are 24,000 patch characters, 6,000 additional context JSON characters per request, 100 HTTP requests across the run, and 2,048 requested output tokens per call. Splitting can increase request count. Provider billing and token limits vary.
+## Project structure
 
-Exit code 0 means every file completed review. Exit code 2 with a JSON report means at least one file was skipped or failed. A complete review can still miss defects.
-
-## Verify source citations
-
-Add `--verify-citations` to any review strategy to require a verbatim quote from the changed line for each finding. For example, if the patch replaces `return n + 1` with `return n - 1`, a finding on the added line must quote the new expression with its original indentation. A quote from the removed line fails even when the line numbers match.
-
-```sh
-ai-review HEAD~1 HEAD --repo /path/to/repo \
-  --strategy context --include-tests --verify-citations \
-  --endpoint http://localhost:11434/v1/chat/completions \
-  --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
+```text
+AI-CodeReviewer/
+├── src/reviewer/
+│   ├── cli.py              # Command-line entry point
+│   ├── options.py          # Shared strategy and consent options
+│   ├── diff.py             # Bounded Git ingestion and line mapping
+│   ├── chunks.py           # Patch partitioning
+│   ├── context.py          # Source retrieval and context packing
+│   ├── _symbols.py         # Python AST symbol analysis
+│   ├── callers.py          # Reverse call and test index
+│   ├── inheritance.py      # Static method resolution
+│   ├── baseline.py         # Review orchestration and retries
+│   ├── model.py            # HTTP model adapter and usage tracking
+│   ├── privacy.py          # Sensitive-content checks
+│   ├── schema.py           # Finding contract
+│   ├── citations.py        # Exact quote verification
+│   ├── audit.py            # Offline source integrity audit
+│   ├── identity.py         # Reproducible fingerprints
+│   ├── evaluate.py         # Benchmark runner
+│   ├── metrics.py          # Exact-location metrics
+│   └── adjudicate.py       # Human judgment and scoring
+├── tests/                  # Unit and integration regressions
+├── scripts/                # Offline pilot and retrieval checks
+├── evaluation/             # Pinned fixtures and protocol
+├── docs/                   # Architecture and status
+└── pyproject.toml
 ```
 
-The reviewer also checks up to three optional supporting quotes against the snippets supplied in the same request. An invalid quote triggers a bounded retry. If validation still fails, the file is marked incomplete. Look for `citation_errors` in coverage and `citations` on accepted findings. The [citation format](docs/ARCHITECTURE.md#source-citation-checks) records hashes and locations. A matching quote establishes that the cited text was present. The defect claim still needs review.
+## Implementation tracker
 
-## Reproduce the offline comparison
+Status reflects engineering implementation, not validated model quality.
 
-After [fetching the three public histories](evaluation/README.md#local-coverage-comparison), run the following without a model or API key.
+| Phase / milestone | Status | Scope |
+| --- | --- | --- |
+| 1. Git ingestion and diff baseline | Implemented | CLI, adapter, validation, coverage, budgets |
+| 1. Evaluation foundation | Implemented | Pilot manifests, exact-location metrics, adjudication, offline control |
+| 1. Empirical research gate | Open | Larger held-out dataset, independent judgments and live evaluation |
+| 2. Bounded diff and syntax-aware chunking | Implemented | Preserve changed-line anchors and fallback |
+| 2. Repository context | Implemented | Python definitions and direct callees, revision-pinned provenance |
+| 2. Caller and inheritance lookup | Implemented | Static reverse index, instances, C3 method resolution |
+| 2. Related test retrieval | Implemented | Direct and one-helper static links |
+| 2. Evidence verification | Implemented, opt-in | Exact quotes, optional support, bounded retry |
+| 2. Offline citation audit | Implemented | Anchor and supporting source integrity checks |
+| 2. Broader retrieval and quality comparison | Pending | More languages, deeper/uncertain call resolution, controlled experiments |
+| 3. Agentic review | Planned | Specialized reviewers, investigation and verification loops, semantic deduplication |
+| 4. GitHub integration | Planned | PR review workflow, safe comment publishing and developer feedback |
+
+No completion percentage is assigned because the research and future integration milestones do not yet have comparable effort estimates.
+
+## Evaluation and reproducibility
+
+The current pilot comprises five development cases from three public Python repositories. Historical offline checks recorded:
+
+| Check | Recorded result |
+| --- | --- |
+| Default-budget patch coverage | 9 files across all three strategies |
+| 1,500-character patch limit | Chunked: 9 files / 28 simulated calls; diff: 3 files / 3 calls |
+| Caller retrieval | 14 of 14 selected revision-specific examples |
+| Related tests | 6 of 6 direct; 8 of 8 at depth two |
+| Synthetic citation replay | 77 removed and 248 added lines; 41 supporting lines; 66 altered responses rejected and repaired |
+| Live defect-detection accuracy | Not measured |
+
+These are previous development/control results, not independent held-out performance claims. Synthetic citation checks are excluded from defect scoring.
+
+After [fetching pinned public histories](evaluation/README.md#local-coverage-comparison), reproduce the offline checks:
 
 ```sh
 python scripts/check_pilot.py --repositories ./repos --syntax-aware
@@ -95,10 +226,10 @@ python scripts/check_callers.py --repositories ./repos --tests-only --test-depth
 python scripts/check_citations.py --repositories ./repos
 ```
 
-On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
+The next research milestone is a repository-disjoint held-out benchmark with executable regression controls, live inference under explicit authorization, independent adjudication, and measured useful-finding rate, recall, coverage, cost and latency.
 
-The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. Direct test lookup retrieved all six expected examples. At depth two, all eight expected examples matched, including the additional Click call chain on both revisions. These fixtures measure retrieval only.
+## Further documentation
 
-The [offline citation replay](evaluation/README.md#source-citation-replay) verified 325 changed-line quotes and 41 context quotes. It rejected all 66 deliberately altered responses.
-
-See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).
+- [Architecture and implementation details](docs/ARCHITECTURE.md)
+- [Evaluation protocol and historical results](evaluation/README.md)
+- [Phase 1 status and research gate](docs/PHASE1_STATUS.md)
