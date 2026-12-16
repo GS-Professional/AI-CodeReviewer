@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 
@@ -26,13 +26,20 @@ class Source:
     calls: list
     imports: dict
     statements: list[int]
+    classes: list[str] = field(default_factory=list)
+    definitions: dict = field(init=False, repr=False)
+
+    def __post_init__(self):
+        self.definitions = {}
+        for symbol in self.symbols:
+            self.definitions.setdefault(symbol[0], []).append(symbol)
 
     def relevant(self, anchors):
         """Return inner definitions first, then direct calls touching changed lines."""
         lines = sorted(anchors)
 
         def touches(item):
-            _, start, end = item
+            _, start, end = item[:3]
             i = bisect_left(lines, start)
             return i < len(lines) and lines[i] <= end
 
@@ -128,7 +135,26 @@ class RepositoryContext:
         self.cache[oid] = result
         return result
 
-    def _callee(self, files, path, source, name, notes, *, read=None):
+    def _callee(self, files, path, source, name, notes, *, read=None, basis=None):
+        """Require a unique class and a method in that class for inferred calls."""
+        if not basis:
+            return self._resolve(files, path, source, name, notes, read=read)
+        owner, _, method = name.rpartition(".")
+        found = self._resolve(files, path, source, owner, notes, read=read)
+        if found is None:
+            return None
+        path, source, (cls, _, _) = found
+        if cls not in source.classes:
+            return None
+        target = cls + "." + method
+        matches = source.definitions.get(target, ())
+        if len(matches) > 1:
+            notes.add("ambiguous_symbol")
+        if len(matches) != 1 or target in source.classes:
+            return None
+        return path, source, matches[0]
+
+    def _resolve(self, files, path, source, name, notes, *, read=None):
         """Follow only explicit imports, including aliases re-exported by packages."""
         read = read or self._read
         seen = set()
@@ -137,7 +163,7 @@ class RepositoryContext:
                 notes.add("import_cycle")
                 return None
             seen.add((path, name))
-            matches = [symbol for symbol in source.symbols if symbol[0] == name]
+            matches = source.definitions.get(name, ())
             aliases = [a for a in source.imports if name == a or name.startswith(a + ".")]
             if len(matches) > 1 or (matches and aliases):
                 notes.add("ambiguous_symbol")
@@ -176,7 +202,7 @@ class RepositoryContext:
                 if len(options) > 1 and mod == module:
                     if (candidate, target) in seen or (
                         member not in other.imports and
-                        not any(s[0] == member for s in other.symbols)
+                        member not in other.definitions
                     ):
                         continue
                 path, source, name = candidate, other, target
@@ -265,7 +291,7 @@ class RepositoryContext:
                 name = name.rpartition(".")[0]
                 covered.add(name)
         for site in index.lookup(path, targets):
-            caller_path, _, (_, start, end), _ = site
+            caller_path, _, (_, start, end), _, _ = site
             if caller_path == path and any(n in anchors for n in range(start, end + 1)):
                 continue
             yield site
@@ -281,27 +307,28 @@ class RepositoryContext:
             return
         files = self.trees[self.refs[side]]
         enclosing, calls = source.relevant(anchors)
-        names = list(dict.fromkeys(call[0] for call in calls))
+        names = list(dict.fromkeys((call[0], call[3]) for call in calls))
         if max(len(enclosing), len(names)) > MAX_CANDIDATES:
             notes.add("candidate_budget")
-        # Offer one caller early and a second after direct callees.
-        if enclosing:
-            yield side, path, source, enclosing[0], "enclosing", None
+        # With caller lookup enabled, offer a use on each side before a
+        # long enclosing definition can consume the entire context budget.
         callers = iter(())
         if self.include_callers and enclosing:
             callers = self._callers(side, path, enclosing, anchors, notes)
             first = next(callers, None)
             if first:
-                yield (side, *first[:3], "caller", first[3])
-        for name in names[:MAX_CANDIDATES]:
-            found = self._callee(files, path, source, name, notes)
+                yield (side, *first[:3], "caller", *first[3:])
+        if enclosing:
+            yield side, path, source, enclosing[0], "enclosing", None, None
+        for name, basis in names[:MAX_CANDIDATES]:
+            found = self._callee(files, path, source, name, notes, basis=basis)
             if found:
-                yield (side, *found, "callee", None)
+                yield (side, *found, "callee", None, basis)
         second = next(callers, None)
         if second:
-            yield (side, *second[:3], "caller", second[3])
+            yield (side, *second[:3], "caller", *second[3:])
         for symbol in enclosing[1:MAX_CANDIDATES]:
-            yield side, path, source, symbol, "enclosing", None
+            yield side, path, source, symbol, "enclosing", None, None
 
     def retrieve(self, change: Change):
         if not change.path.endswith(".py"):
@@ -314,7 +341,7 @@ class RepositoryContext:
             for candidate in pair:
                 if candidate is None:
                     continue
-                side, path, src, (name, start, end), role, target = candidate
+                side, path, src, (name, start, end), role, target, basis = candidate
                 key = side, path, start, end
                 if key in seen:
                     continue
@@ -330,6 +357,8 @@ class RepositoryContext:
                                role=role, blob=oid, code="\n".join(src.lines[start-1:end]))
                 if target:
                     snippet["target"] = target
+                if basis:
+                    snippet["receiver_hint"] = basis
                 size = len(json.dumps(snippet, separators=(",", ":"))) + bool(snippets)
                 if size > remaining:
                     notes.add("context_budget")

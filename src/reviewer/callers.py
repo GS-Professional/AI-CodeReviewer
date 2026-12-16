@@ -52,13 +52,14 @@ class CallerIndex:
         limit = min(MAX_PER_FILE, MAX_CALLS - self.calls)
         if len(source.calls) > limit:
             self.notes["call_limit"] += len(source.calls) - limit
-        for name, start, end in source.calls[:limit]:
+        for name, start, end, basis in source.calls[:limit]:
             self.calls += 1
-            if name not in cache:
+            key = name, basis
+            if key not in cache:
                 notes = set()
-                cache[name] = resolve(files, path, source, name, notes, read=self.read)
+                cache[key] = resolve(files, path, source, name, notes, read=self.read, basis=basis)
                 self.notes.update(notes)
-            found = cache[name]
+            found = cache[key]
             if found is None:
                 continue
             target_path, _, (target, first, last) = found
@@ -67,7 +68,7 @@ class CallerIndex:
             self.resolved += 1
             key = (target_path, target, first)
             sites = self.sites[key]
-            if any(p == path and s == start and e == end for p, _, s, e in sites):
+            if any(p == path and s == start and e == end for p, _, s, e, _ in sites):
                 continue
             if len(sites) >= MAX_SITES:
                 self.notes["site_limit"] += 1
@@ -78,7 +79,7 @@ class CallerIndex:
                 remove = max(range(len(sites)), key=lambda i: (counts[sites[i][0]], i))
                 sites.pop(remove)
             # Store references only. Code is copied into the prompt at retrieval time.
-            sites.append((path, source, start, end))
+            sites.append((path, source, start, end, basis))
 
     def lookup(self, path, symbols):
         """Offer one site per definition before repeating a common target."""
@@ -89,10 +90,10 @@ class CallerIndex:
         for i in range(MAX_SITES):
             for target, sites in groups:
                 if i < len(sites):
-                    caller_path, source, start, end = sites[i]
+                    caller_path, source, start, end, basis = sites[i]
                     owner = min((s for s in source.symbols if s[1] <= start and end <= s[2]),
                                 key=lambda s: s[2] - s[1], default=("<module>", 0, 0))
-                    yield caller_path, source, (owner[0], start, end), target
+                    yield caller_path, source, (owner[0], start, end), target, basis
 
     def stats(self):
         return dict(eligible_files=self.total, scanned_files=self.scanned,

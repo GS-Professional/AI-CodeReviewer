@@ -24,7 +24,8 @@ def check(cases, repositories):
                 for item in chunk["context"]:
                     if (item["role"] == "caller" and item["target"] == case["target"]
                             and item["path"] == case["caller"] and item["symbol"] == case["symbol"]
-                            and item["start"] == case["line"]):
+                            and item["start"] == case["line"] and item["end"] == case.get("end", case["line"])
+                            and item.get("receiver_hint") == case.get("receiver_hint")):
                         matches.add(item["side"])
         rows.append(dict(id=case["id"], matched_sides=sorted(matches), scan=result["caller_scan"]))
     return dict(manifest_sha256=fingerprint(cases), inference_requests=0, control_calls=control.calls,
