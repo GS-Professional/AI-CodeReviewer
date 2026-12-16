@@ -91,6 +91,9 @@ class Index(ast.NodeVisitor):
         self.name_chars = 0
         self.symbols = []
         self.classes = []
+        self.bases = {}
+        self.shadows = {}
+        self.module_bindings = {}
         self.instances = {}
         self.in_expression_scope = 0
         self.calls = []
@@ -105,7 +108,8 @@ class Index(ast.NodeVisitor):
         return super().visit(node)
 
     def visit_Module(self, node):
-        self.instances = _instances(node, _bindings(node))
+        self.module_bindings = _bindings(node)
+        self.instances = _instances(node, self.module_bindings)
         self.generic_visit(node)
 
     def expression_scope(self, node):
@@ -131,13 +135,23 @@ class Index(ast.NodeVisitor):
         function = not isinstance(node, ast.ClassDef)
         if not function:
             self.classes.append(name)
+            # Only top-level classes with static bases have a reliable lookup scope.
+            self.bases[name] = (None if parent or node.keywords or node.decorator_list
+                                else [_dotted(base) for base in node.bases])
+            bindings = _bindings(node)
+            for stmt in node.body:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if not any(_dotted(d) == "property" for d in stmt.decorator_list):
+                        bindings[stmt.name] -= 1
+            self.shadows[name] = sorted(key for key, count in bindings.items() if count)
         else:
             bindings = _bindings(node)
             self.instances = _instances(node, bindings)
             self.shadowed.append(bindings)
             params = node.args.posonlyargs + node.args.args
             if (isinstance(parent, ast.ClassDef) and params and params[0].arg in ("self", "cls")
-                    and bindings[params[0].arg] == 1):
+                    and bindings[params[0].arg] == 1
+                    and not any(_dotted(d) == "staticmethod" for d in node.decorator_list)):
                 self.receiver = (params[0].arg, name.rpartition(".")[0])
         self.generic_visit(node)
         if function:
@@ -154,7 +168,13 @@ class Index(ast.NodeVisitor):
             obj = node.func.value
             if isinstance(obj, ast.Call):
                 owner = _dotted(obj.func)
-                if owner:
+                if owner == "super":
+                    if (self.receiver and not obj.args and not obj.keywords
+                            and "super" not in self.module_bindings
+                            and not any("super" in scope for scope in self.shadowed)):
+                        name = f"{self.receiver[1]}.{node.func.attr}"
+                        basis = "super"
+                elif owner:
                     name = f"{owner}.{node.func.attr}"
                     basis = "inline_constructor"
             elif isinstance(obj, ast.Name) and obj.id in self.instances:
@@ -164,8 +184,10 @@ class Index(ast.NodeVisitor):
                     basis = evidence
         if name:
             first, _, rest = name.partition(".")
-            if self.receiver and first == self.receiver[0] and rest:
+            if self.receiver and first == self.receiver[0] and rest and not self.in_expression_scope:
                 name = f"{self.receiver[1]}.{rest}"
+                if "." not in rest and basis is None:
+                    basis = first
             elif any(first in names for names in self.shadowed):
                 name = None
         if name:
@@ -204,6 +226,7 @@ def index(source):
                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                         result.imports[node.id] = None
     return dict(symbols=result.symbols, classes=result.classes, calls=result.calls, imports=result.imports,
+                bases=result.bases, shadows=result.shadows,
                 statements=sorted(result.statements))
 
 

@@ -56,5 +56,39 @@
     "line": 80,
     "end": 87,
     "receiver_hint": "inline_constructor"
+  },
+  {
+    "id": "itsdangerous-url-safe-super",
+    "repository": "itsdangerous",
+    "base": "ac0225fa921ea252fdee7f10c6d07fb0f8a94911",
+    "head": "fd08baf4409ecd8b23a977235ee0a36cb75d5037",
+    "path": "src/itsdangerous/serializer.py",
+    "target": "Serializer.load_payload",
+    "caller": "src/itsdangerous/url_safe.py",
+    "symbol": "URLSafeSerializerMixin.load_payload",
+    "line": 50,
+    "receiver_hint": "super",
+    "dispatch": {
+      "path": "src/itsdangerous/url_safe.py",
+      "receiver": "URLSafeSerializerMixin",
+      "mro_index": 1
+    }
+  },
+  {
+    "id": "itsdangerous-super-load-payload",
+    "repository": "itsdangerous",
+    "base": "ac0225fa921ea252fdee7f10c6d07fb0f8a94911",
+    "head": "fd08baf4409ecd8b23a977235ee0a36cb75d5037",
+    "path": "src/itsdangerous/serializer.py",
+    "target": "Serializer.load_payload",
+    "caller": "src/itsdangerous/jws.py",
+    "symbol": "JSONWebSignatureSerializer.load_payload",
+    "line": 101,
+    "receiver_hint": "super",
+    "dispatch": {
+      "path": "src/itsdangerous/jws.py",
+      "receiver": "JSONWebSignatureSerializer",
+      "mro_index": 1
+    }
   }
 ]

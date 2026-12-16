@@ -42,7 +42,7 @@ For files requiring subdivision, `syntax_sides` identifies available indexes and
 
 1. Map LEFT to the base tree and RIGHT to the head tree. Read regular Python blobs by object ID. Ignore symlinks and submodules. The current checkout cannot supply snippets.
 2. Scan each candidate source for sensitive content. Parse UTF-8 in a separate Python interpreter with a three-second timeout. The parser builds an AST index of classes, decorated and nested functions, async functions, imports and direct calls. It never imports the project.
-3. Alternate candidates from both sides. Prefer the smallest enclosing definition, then direct callees and larger scopes. Resolve qualified names, same-class calls through `self` and `cls`, and explicit absolute or relative imports under the root or `src/`. Follow up to four import hops, including package re-exports. Stop on cycles, ambiguous modules or conflicting aliases. The index suppresses many calls shadowed by function parameters and assignments. Dynamic dispatch, wildcard imports, runtime rebinding, inheritance and custom import hooks can defeat this heuristic.
+3. Alternate candidates from both sides. Prefer the smallest enclosing definition, then direct callees and larger scopes. Resolve qualified names, method calls through `self` and `cls`, and explicit absolute or relative imports under the root or `src/`. Follow up to four import hops, including package re-exports. Stop on cycles, ambiguous modules or conflicting aliases. The index suppresses many calls shadowed by function parameters and assignments. Dynamic dispatch, wildcard imports, runtime rebinding and custom import hooks can defeat this heuristic.
 4. Include whole definitions that fit. The default allowance is 6,000 compact JSON characters for the context array, adjustable to 1–24,000. Retrieval is bounded to eight snippets per request, 32 enclosing candidates and 32 call names per side, 64 distinct source blobs per case, 256 KiB per blob and 4 MiB of tree output per revision.
 5. Record source coordinates and blob IDs in coverage. The context metadata omits snippet bodies. Findings may quote source, so treat reports as sensitive. Missing or blocked source leaves a diff-only request. Inspect `context_notes` and the actual snippet list when interpreting results.
 
@@ -50,15 +50,25 @@ These controls limit work and data exposure. The parser process is not a securit
 
 ### Resolving methods on Python instances
 
-Both lookup directions use the same static rules. The parser tracks simple bindings separately in each module and function body. It records a candidate class name and the evidence behind the match. The resolver then follows explicit imports and requires a unique class definition and a unique method declared in that class on the requested revision. Each parsed blob has a lookup table keyed by qualified definition name.
+Both lookup directions use the same static rules. The parser tracks simple bindings separately in each module and function body. It records a candidate class name and the evidence behind the match. The resolver then follows explicit imports and requires a unique class definition and a unique matching method in the lookup order on the requested revision. Each parsed blob has a lookup table keyed by qualified definition name.
 
 | Example | `receiver_hint` | Evidence |
 | --- | --- | --- |
 | `client = Client()` followed by `client.send()` | `constructor` | Earlier direct assignment, optionally through a simple alias |
 | `Client().send()` | `inline_constructor` | Constructor expression on the same call |
 | `def run(client: Client)` with `client.send()` | `annotation` | A simple or dotted parameter type, including a quoted forward reference |
+| `self.send()` or `cls.send()` | `self` or `cls` | First positional parameter of a method |
+| `super().send()` | `super` | Unshadowed zero-argument call in a method with a recognized receiver |
 
-An inferred method carries `receiver_hint` in both the prompt and the coverage metadata. Existing direct calls omit the field. Annotations are parsed as names and never evaluated. Multiple writes, assignments inside branches, conflicting typed assignments and unresolved classes suppress inference. The analysis skips inference inside lambdas and comprehensions. It does not follow object attributes, inherited methods, factory return types, union annotations or runtime changes to a class. An annotation or a constructor suggests a candidate whose runtime type may differ.
+An inferred method carries `receiver_hint` in both the prompt and the coverage metadata. Existing direct calls omit the field. Annotations are parsed as names and never evaluated. Multiple writes, assignments inside branches, conflicting typed assignments and unresolved classes suppress inference. The analysis skips inference inside lambdas and comprehensions. It does not follow object attributes, factory return types, union annotations or runtime changes to a class. An annotation or a constructor suggests a candidate whose runtime type may differ.
+
+### Inherited methods and overrides
+
+A local method wins immediately unless the call uses `super()`. For an inherited method the resolver computes the C3 method resolution order of the statically identified class. It resolves each named base in its own file on the same revision, following the usual import, privacy and blob limits. Each lookup allows 24 distinct project classes including the starting class, and eight direct parents per class. The built-in `object` terminates the search.
+
+For example, suppose `Child(Left, Right)` inherits from two classes that share `Root`. If only `Right` and `Root` define `send`, the order is `Child, Left, Right, Root, object`. The reviewer selects `Right.send`. Both caller and callee metadata include `dispatch.path` and `dispatch.receiver` for the starting class and `dispatch.mro_index` for the selected position, here 2 with `Child` at 0.
+
+The resolver skips inherited lookup for decorated or nested classes, class keywords such as `metaclass`, computed bases, missing parents, cycles, inconsistent orders and exceeded limits. It stops at ambiguous methods and shadowing bindings such as a property or class attribute. A runtime subclass can change the order, including the next implementation chosen by `super()`. The snippets are static evidence only.
 
 ### Optional caller lookup
 
@@ -66,9 +76,9 @@ With `--strategy context --include-callers`, the reviewer builds a reverse index
 
 Each call goes through the forward resolver. A reverse lookup matches the resolved definition by repository path, qualified name and definition start line. An identical name in another file cannot establish a match by itself. Recursive calls within the same definition and calls already on the current patch's changed lines are omitted. Method edits normally target that method alone. Changes to `__init__` can also retrieve constructor calls.
 
-The scan prioritizes changed files and neighboring package files before other sources. It considers up to 20 files and 24 distinct blobs per revision, including blobs read during import resolution. It examines up to 256 call expressions per file and 2,048 per revision. The existing 64-blob case limit remains in force. The index retains up to eight sites per definition and favors examples from different files. Dynamic calls, inheritance, conditional imports and runtime rebinding remain incomplete.
+The scan prioritizes changed files and neighboring package files before other sources. It considers up to 20 files and 24 distinct blobs per revision, including blobs read during import resolution. It examines up to 256 call expressions per file and 2,048 per revision. The existing 64-blob case limit remains in force. The index retains up to eight sites per definition and favors examples from different files. Dynamic calls, conditional imports and runtime rebinding remain incomplete.
 
-The context packer offers a caller from each revision before enclosing definitions, then a second caller after direct callees. This keeps a long method from crowding out all its uses. Each site must still fit the remaining budget. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
+The context packer offers a caller from each revision before enclosing definitions, then a second caller after direct callees. It prioritizes cross-file uses and offers one example from each such file before repeating a file. This keeps a long method from crowding out all its uses. Each site must still fit the remaining budget. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
 
 Inspect `caller_scan.LEFT` and `caller_scan.RIGHT` for eligible and scanned files, calls examined, resolutions before deduplication, and notes on resource limits or unresolved inputs. `caller_scan_partial` in a chunk indicates scan limits or skipped inputs. A side can be absent if no indexed definition was reached. File completion measures patch review independently of caller coverage.
 
@@ -78,4 +88,4 @@ Every model response must pass the schema and match the specific chunk's file an
 
 ## Remaining work
 
-Large functions and edits in separate hunks may still span several requests. Future work includes inherited method resolution, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Future work includes broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.

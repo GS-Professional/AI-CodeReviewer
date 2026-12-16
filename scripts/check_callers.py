@@ -9,13 +9,19 @@ from reviewer.identity import fingerprint
 
 def check(cases, repositories):
     # Keep call-site labels entirely outside the review input.
-    manifest = [{k: case[k] for k in ("id", "repository", "base", "head")} | {"expected": []}
-                for case in cases]
+    def pair(case):
+        return case["repository"], case["base"], case["head"]
+
+    pairs = dict.fromkeys(map(pair, cases))
+    manifest = [dict(id=f"pair-{i}", repository=repo, base=base, head=head, expected=[])
+                for i, (repo, base, head) in enumerate(pairs)]
     control = NoFindingsControl()
     report = evaluate(manifest, repositories, control, strategy="context",
                       include_callers=True, syntax_aware=True)
     rows = []
-    for case, result in zip(cases, report["cases"], strict=True):
+    results = dict(zip(pairs, report["cases"], strict=True))
+    for case in cases:
+        result = results[pair(case)]
         matches = set()
         for file in result["coverage"]:
             if file["path"] != case["path"] or file["status"] != "reviewed":
@@ -25,7 +31,8 @@ def check(cases, repositories):
                     if (item["role"] == "caller" and item["target"] == case["target"]
                             and item["path"] == case["caller"] and item["symbol"] == case["symbol"]
                             and item["start"] == case["line"] and item["end"] == case.get("end", case["line"])
-                            and item.get("receiver_hint") == case.get("receiver_hint")):
+                            and item.get("receiver_hint") == case.get("receiver_hint")
+                            and item.get("dispatch") == case.get("dispatch")):
                         matches.add(item["side"])
         rows.append(dict(id=case["id"], matched_sides=sorted(matches), scan=result["caller_scan"]))
     return dict(manifest_sha256=fingerprint(cases), inference_requests=0, control_calls=control.calls,
