@@ -4,7 +4,7 @@ import subprocess
 import sys
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from pathlib import Path, PurePosixPath
 
 from .callers import CallerIndex
@@ -30,6 +30,7 @@ class Source:
     classes: list[str] = field(default_factory=list)
     bases: dict = field(default_factory=dict)
     shadows: dict = field(default_factory=dict)
+    test_calls: list = field(default_factory=list)
     definitions: dict = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -82,7 +83,8 @@ def _modules(path, level, module):
 
 
 class RepositoryContext:
-    def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000, *, include_callers=False):
+    def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000, *,
+                 include_callers=False, include_tests=False):
         if not 1 <= max_chars <= 24000:
             raise ValueError("Context limit must be between 1 and 24000")
         self.repo = repo
@@ -91,6 +93,7 @@ class RepositoryContext:
         self.trees = {}
         self.cache = {}
         self.include_callers = include_callers
+        self.include_tests = include_tests
         self.caller_indexes = {}
         self.preferred = set()
         self.blocked = set()
@@ -127,8 +130,10 @@ class RepositoryContext:
             elif "\r" in text.replace("\r\n", ""):
                 result = None, "unsupported_newlines"
             else:
-                proc = subprocess.run([sys.executable, "-I", "-B", str(_PARSER)],
-                                      input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                command = [sys.executable, "-I", "-B", str(_PARSER)]
+                if self.include_tests:
+                    command.append("--include-tests")
+                proc = subprocess.run(command, input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       timeout=3, check=True)
                 result = Source(text.split("\n"), **json.loads(proc.stdout)), None
         except GitOutputLimit:
@@ -274,11 +279,12 @@ class RepositoryContext:
                 return True
         return False
 
-    def _callers(self, side, path, enclosing, anchors, notes):
+    def _uses(self, side, path, enclosing, anchors, notes, *, tests=False):
         if side not in self.caller_indexes:
             files = self.trees[self.refs[side]]
             self.caller_indexes[side] = CallerIndex(files, self.preferred | {path},
-                                                    self._read, self._callee)
+                                                    self._read, self._callee, callers=self.include_callers,
+                                                    tests=self.include_tests)
         index = self.caller_indexes[side]
         if index.notes:
             notes.add("caller_scan_partial")
@@ -296,16 +302,17 @@ class RepositoryContext:
             while "." in name:
                 name = name.rpartition(".")[0]
                 covered.add(name)
-        for site in index.lookup(path, targets):
+        lookup = index.lookup_tests if tests else index.lookup
+        for site in lookup(path, targets):
             caller_path, _, (_, start, end), _, _ = site
-            if caller_path == path and any(n in anchors for n in range(start, end + 1)):
+            if caller_path == path and any(start <= n <= end for n in anchors):
                 continue
             yield site
 
     def caller_stats(self):
         return {side: index.stats() for side, index in self.caller_indexes.items()}
 
-    def _candidates(self, side, path, anchors, notes):
+    def _candidates(self, side, path, anchors, notes, included_tests):
         if not anchors:
             return
         source = self._source(side, path, notes)
@@ -316,11 +323,21 @@ class RepositoryContext:
         names = list(dict.fromkeys((call[0], call[3]) for call in calls))
         if max(len(enclosing), len(names)) > MAX_CANDIDATES:
             notes.add("candidate_budget")
+        if self.include_tests and enclosing:
+            tests = self._uses(side, path, enclosing, anchors, notes, tests=True)
+            for test in islice(tests, MAX_SNIPPETS):
+                yield (side, *test[:3], "test", *test[3:])
+                if side in included_tests:
+                    break
         # With caller lookup enabled, offer a use on each side before a
         # long enclosing definition can consume the entire context budget.
         callers = iter(())
         if self.include_callers and enclosing:
-            callers = self._callers(side, path, enclosing, anchors, notes)
+            callers = self._uses(side, path, enclosing, anchors, notes)
+            if side in included_tests:
+                # Keep both caller slots available for additional examples.
+                test_path, start, end = included_tests[side]
+                callers = (s for s in callers if s[0] != test_path or s[2][1] < start or s[2][2] > end)
             first = next(callers, None)
             if first:
                 yield (side, *first[:3], "caller", *first[3:])
@@ -340,9 +357,10 @@ class RepositoryContext:
         if not change.path.endswith(".py"):
             return [], ["unsupported_language"]
         snippets, notes, seen = [], set(), set()
+        included_tests = {}
         remaining = self.max_chars - 2  # compact JSON list brackets
-        right = self._candidates("RIGHT", change.path, change.added_lines, notes)
-        left = self._candidates("LEFT", change.path, change.deleted_lines, notes)
+        right = self._candidates("RIGHT", change.path, change.added_lines, notes, included_tests)
+        left = self._candidates("LEFT", change.path, change.deleted_lines, notes, included_tests)
         for pair in zip_longest(right, left):
             for candidate in pair:
                 if candidate is None:
@@ -369,6 +387,8 @@ class RepositoryContext:
                 if size > remaining:
                     notes.add("context_budget")
                     continue
+                if role == "test":
+                    included_tests[side] = path, start, end
                 snippets.append(snippet)
                 remaining -= size
         return snippets, sorted(notes)

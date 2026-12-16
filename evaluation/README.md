@@ -112,3 +112,19 @@ python -m reviewer.evaluate evaluation/pilot.json --repositories repos \
   --strategy context --include-callers --syntax-aware \
   --no-findings-control > caller-control.json
 ```
+
+## Related test retrieval checks
+
+```sh
+python scripts/check_callers.py --repositories repos --tests-only
+```
+
+This check uses the three entries in [the caller manifest](callers.json) with a labelled `test_span`. It runs the offline control with `--include-tests` and compares the resulting metadata to the labels afterward. A match requires the full test range, the call range, the file, symbol, target and receiver evidence on the correct revision.
+
+| Historical example | Expected test | Full definition | Matching call |
+| --- | --- | ---: | ---: |
+| [MarkupSafe string type check](https://github.com/pallets/markupsafe/blob/7add29c77b088299841e1017a7cd2f96133a6659/tests/test_escape.py#L9-L32) | `test_escape` | 9–32 | 32 |
+| [Click context settings](https://github.com/pallets/click/blob/90a2973f85fffc4d8a20effb2bcdff3f394c5e62/tests/test_testing.py#L16-L31) | `test_runner` | 16–31 | 29 |
+| [MarkupSafe tag stripping](https://github.com/pallets/markupsafe/blob/df5d58175f4bef854fb673bdb321aea3aba21993/tests/test_markupsafe.py#L77-L89) | `test_escaping` | 77–89 | 80–87 |
+
+All six expected ranges matched across the base and head revisions. The first example includes the parameter values from the decorator. The other two include assertions beyond the call itself. These are selected development examples. The check does not execute upstream tests or measure live defect detection.

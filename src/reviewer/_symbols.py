@@ -97,6 +97,8 @@ class Index(ast.NodeVisitor):
         self.instances = {}
         self.in_expression_scope = 0
         self.calls = []
+        self.test_scope = None
+        self.test_calls = []
         self.imports = {}
         self.statements = set()
         self.shadowed = []
@@ -129,7 +131,8 @@ class Index(ast.NodeVisitor):
         if self.name_chars > 512 * 1024:
             raise ValueError("Symbol index exceeds budget")
         self.symbols.append((name, start, node.end_lineno))
-        previous = self.receiver, self.instances
+        previous = self.receiver, self.instances, self.test_scope
+        self.test_scope = None
         self.instances = {}
         self.receiver = None
         function = not isinstance(node, ast.ClassDef)
@@ -147,6 +150,12 @@ class Index(ast.NodeVisitor):
         else:
             bindings = _bindings(node)
             self.instances = _instances(node, bindings)
+            # Link a call to its immediate test body, excluding decorators, defaults
+            # and nested helpers. Positions also distinguish one-line definitions.
+            if node.name.startswith("test_") and (parent is None or
+                    (len(self.scope) == 2 and isinstance(parent, ast.ClassDef))):
+                first = node.body[0]
+                self.test_scope = len(self.symbols) - 1, (first.lineno, first.col_offset)
             self.shadowed.append(bindings)
             params = node.args.posonlyargs + node.args.args
             if (isinstance(parent, ast.ClassDef) and params and params[0].arg in ("self", "cls")
@@ -156,7 +165,7 @@ class Index(ast.NodeVisitor):
         self.generic_visit(node)
         if function:
             self.shadowed.pop()
-        self.receiver, self.instances = previous
+        self.receiver, self.instances, self.test_scope = previous
         self.scope.pop()
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = definition
@@ -194,11 +203,15 @@ class Index(ast.NodeVisitor):
             self.name_chars += len(name)
             if self.name_chars > 512 * 1024:
                 raise ValueError("Call index exceeds budget")
+            if self.test_scope and not self.in_expression_scope:
+                symbol, first = self.test_scope
+                if (node.lineno, node.col_offset) >= first:
+                    self.test_calls.append((len(self.calls), symbol))
             self.calls.append((name, node.lineno, node.end_lineno, basis))
         self.generic_visit(node)
 
 
-def index(source):
+def index(source, *, include_tests=False):
     tree = ast.parse(source)
     result = Index()
     result.visit(tree)
@@ -225,14 +238,16 @@ def index(source):
                 for node in ast.walk(target):
                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                         result.imports[node.id] = None
-    return dict(symbols=result.symbols, classes=result.classes, calls=result.calls, imports=result.imports,
-                bases=result.bases, shadows=result.shadows,
-                statements=sorted(result.statements))
+    data = dict(symbols=result.symbols, classes=result.classes, calls=result.calls, imports=result.imports,
+                bases=result.bases, shadows=result.shadows, statements=sorted(result.statements))
+    if include_tests:
+        data["test_calls"] = result.test_calls
+    return data
 
 
 if __name__ == "__main__":
     try:
-        data = index(sys.stdin.buffer.read().decode("utf-8"))
+        data = index(sys.stdin.buffer.read().decode("utf-8"), include_tests="--include-tests" in sys.argv)
         output = json.dumps(data)
         if len(output) > 512 * 1024:
             sys.exit(2)

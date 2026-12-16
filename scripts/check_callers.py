@@ -7,17 +7,35 @@ from reviewer.evaluate import NoFindingsControl, evaluate
 from reviewer.identity import fingerprint
 
 
-def check(cases, repositories):
+def matches_label(item, case, tests):
+    call = [case["line"], case.get("end", case["line"])]
+    if tests:
+        if item["role"] != "test" or [item["call_start"], item["call_end"]] != call:
+            return False
+    elif item["role"] != "caller":
+        return False
+    return ([item["start"], item["end"]] == (case["test_span"] if tests else call)
+            and item["target"] == case["target"] and item["path"] == case["caller"]
+            and item["symbol"] == case["symbol"]
+            and item.get("receiver_hint") == case.get("receiver_hint")
+            and item.get("dispatch") == case.get("dispatch"))
+
+
+def check(cases, repositories, *, tests=False):
     # Keep call-site labels entirely outside the review input.
     def pair(case):
         return case["repository"], case["base"], case["head"]
 
+    if tests:
+        cases = [case for case in cases if "test_span" in case]
+    if not cases:
+        raise ValueError("No retrieval labels")
     pairs = dict.fromkeys(map(pair, cases))
     manifest = [dict(id=f"pair-{i}", repository=repo, base=base, head=head, expected=[])
                 for i, (repo, base, head) in enumerate(pairs)]
     control = NoFindingsControl()
     report = evaluate(manifest, repositories, control, strategy="context",
-                      include_callers=True, syntax_aware=True)
+                      include_callers=not tests, include_tests=tests, syntax_aware=True)
     rows = []
     results = dict(zip(pairs, report["cases"], strict=True))
     for case in cases:
@@ -28,14 +46,11 @@ def check(cases, repositories):
                 continue
             for chunk in file["chunks"]:
                 for item in chunk["context"]:
-                    if (item["role"] == "caller" and item["target"] == case["target"]
-                            and item["path"] == case["caller"] and item["symbol"] == case["symbol"]
-                            and item["start"] == case["line"] and item["end"] == case.get("end", case["line"])
-                            and item.get("receiver_hint") == case.get("receiver_hint")
-                            and item.get("dispatch") == case.get("dispatch")):
+                    if matches_label(item, case, tests):
                         matches.add(item["side"])
         rows.append(dict(id=case["id"], matched_sides=sorted(matches), scan=result["caller_scan"]))
-    return dict(manifest_sha256=fingerprint(cases), inference_requests=0, control_calls=control.calls,
+    return dict(role="test" if tests else "caller", manifest_sha256=fingerprint(cases),
+                inference_requests=0, control_calls=control.calls,
                 cases=rows, matched=sum(len(row["matched_sides"]) for row in rows),
                 expected=2 * len(cases))
 
@@ -43,12 +58,13 @@ def check(cases, repositories):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repositories", type=Path, required=True)
+    parser.add_argument("--tests-only", action="store_true", help="Check full test bodies and their direct calls")
     args = parser.parse_args()
     manifest = Path(__file__).resolve().parents[1] / "evaluation" / "callers.json"
-    report = check(json.loads(manifest.read_text(encoding="utf-8")), args.repositories)
+    report = check(json.loads(manifest.read_text(encoding="utf-8")), args.repositories, tests=args.tests_only)
     print(json.dumps(report, indent=2))
     if report["matched"] != report["expected"]:
-        raise SystemExit("Missing expected caller context")
+        raise SystemExit("Missing expected retrieval context")
 
 
 if __name__ == "__main__":
