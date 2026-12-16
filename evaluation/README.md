@@ -158,3 +158,33 @@ This offline control reads the five pinned pilot changes with a 500-character pa
 The script emits aggregate counts and the manifest fingerprint. The synthetic records exercise validation only. They are excluded from defect scoring. The ordinary no-findings control can also run with `--verify-citations`, but its empty responses cannot exercise quote matching.
 
 For live comparisons, record `verify_citations`, validation attempts, citation errors, coverage and request usage. A model that omits required quotes can lose coverage or consume extra requests. Inspect the reasoning separately during adjudication.
+
+
+## Executable paired development fixtures
+
+```sh
+python -m reviewer.benchmark ./generated-benchmark
+```
+
+The generator creates eight small, authored Python repositories with a base, clean-change and regression-change commit. It executes only the fixed fixture oracles in newly created directories, never third-party reviewed code. The base and clean versions must pass; the buggy version must fail a regression assertion. Unexpected exit codes and missing changed-line anchors reject fixture generation. The manifest and oracle-result file are outside the reviewed Git histories.
+
+| Scenario | Regression |
+| --- | --- |
+| Page boundary | Off-by-one pagination |
+| Cache scope | Namespace omitted from key |
+| Empty average | Deleted empty-input return contract (LEFT anchor) |
+| Mutable default | State shared across calls |
+| Cross-file units | Incorrect conversion at unchanged caller |
+| Interval end | Exclusive bound becomes inclusive |
+| Inheritance contract | Case change breaks subclass assumption |
+| Copy isolation | Caller-owned record mutated |
+
+The 16 cases are development data; their authored labels are visible in this repository. The fixture oracle is narrow and does not prove that a clean change is defect-free. Local generation recorded 24 successful oracle checks (8 base passes, 8 clean passes, 8 expected assertion failures on buggy commits). Manifest fingerprints bind all subsequent reports. Commit metadata is fixed to make the generated histories reproducible.
+
+Use the existing evaluator to generate diff, chunked or context reports, with `--no-findings-control` for offline smoke comparisons. Live inference needs the existing explicit source-transmission consent and a configured model endpoint.
+
+```sh
+python -m reviewer.compare ./generated-benchmark/manifest.json diff.json context.json
+```
+
+Comparison validates manifest and revision bindings and recomputes exact-location metrics from findings rather than trusting stored scores. It reports all cases and the subset completed by every supplied run. For complete clean cases it reports the alert rate; for complete pairs it counts a success when all labelled locations are found in the buggy change and the clean change receives no alerts. These are proxy measures, not semantic defect adjudication. A clean alert may be a genuine unlabelled issue. Whole-run usage and elapsed case times are reported without attributing token usage to the common subset. The human adjudication workflow remains necessary for model-quality claims.

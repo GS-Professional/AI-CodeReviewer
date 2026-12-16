@@ -169,6 +169,9 @@ AI-CodeReviewer/
 │   ├── schema.py           # Finding contract
 │   ├── citations.py        # Exact quote verification
 │   ├── audit.py            # Offline source integrity audit
+│   ├── replay.py           # Offline review-plan and context replay
+│   ├── benchmark.py        # Executable paired development fixtures
+│   ├── compare.py          # Manifest-bound report comparison
 │   ├── identity.py         # Reproducible fingerprints
 │   ├── evaluate.py         # Benchmark runner
 │   ├── metrics.py          # Exact-location metrics
@@ -196,7 +199,9 @@ Status reflects engineering implementation, not validated model quality.
 | 2. Evidence verification | Implemented, opt-in | Exact quotes, optional support, bounded retry |
 | 2. Offline citation audit | Implemented | Anchor and supporting source integrity checks; ordinary chunk reconstruction |
 | 2. Full planning and context replay | Implemented; integration validation pending | Opt-in offline replay of AST-adjusted partitions, retrieval metadata and all file coverage |
-| 2. Broader retrieval and quality comparison | Pending | More languages, deeper/uncertain call resolution, controlled experiments |
+| 2. Executable development benchmark | Implemented, locally tested | Eight paired scenarios; 16 cases; regression oracles outside reviewed Git histories |
+| 2. Report comparison | Implemented, locally tested | Recomputed exact-location metrics, common completed subset, clean alerts and pair success |
+| 2. Broader retrieval and held-out evaluation | Pending | More languages, deeper/uncertain call resolution, independent held-out cases and live experiments |
 | 3. Agentic review | Planned | Specialized reviewers, investigation and verification loops, semantic deduplication |
 | 4. GitHub integration | Planned | PR review workflow, safe comment publishing and developer feedback |
 
@@ -226,6 +231,22 @@ python scripts/check_callers.py --repositories ./repos --tests-only
 python scripts/check_callers.py --repositories ./repos --tests-only --test-depth 2
 python scripts/check_citations.py --repositories ./repos
 ```
+
+### Executable paired development benchmark
+
+Generate eight deliberately authored regression scenarios (16 buggy/clean cases), verify the three versions of each scenario against its regression oracle, and create immutable Git histories:
+
+```sh
+python -m reviewer.benchmark ./generated-benchmark
+python -m reviewer.evaluate ./generated-benchmark/manifest.json \
+  --repositories ./generated-benchmark/repos --no-findings-control > diff-control.json
+python -m reviewer.evaluate ./generated-benchmark/manifest.json \
+  --repositories ./generated-benchmark/repos --strategy context \
+  --syntax-aware --include-callers --no-findings-control > context-control.json
+python -m reviewer.compare ./generated-benchmark/manifest.json diff-control.json context-control.json
+```
+
+The output directory must not already exist. The generator only executes its own fixed, authored regression code in fresh repositories. Oracles and labels are not committed into the reviewed histories. A local generation run verified all 24 oracle executions; all eight clean changes passed and all eight defective changes triggered an assertion failure. These are development fixtures, not independent test data, and offline controls do not demonstrate model accuracy. Comparison recomputes location scores, reports all cases and the common completed subset separately, and preserves usage and timing information.
 
 The next research milestone is a repository-disjoint held-out benchmark with executable regression controls, live inference under explicit authorization, independent adjudication, and measured useful-finding rate, recall, coverage, cost and latency.
 
