@@ -129,7 +129,7 @@ Context retrieval requires separate consent because unchanged source can be tran
 python -m reviewer.audit review.json --repo /path/to/repo
 ```
 
-For citation-enabled CLI reports, this checks anchor digests against the actual diff between the pinned commits and supporting lines against the revision-specific Git blobs. It also reconstructs ordinary chunk plans from pinned diffs and checks that each anchor belongs to the cited chunk, comparing recorded patch digests, lengths and line counts. For syntax-aware partitions actually changed by AST hints, the audit checks recorded linkage only and reports `unreplayed_chunk_anchors` separately. Add `--require-chunk-replay` to reject such findings. It does not call a model, execute repository code, reconstruct context prompts, authenticate the report, or establish that a finding is correct. An empty report checks zero citations.
+For citation-enabled CLI reports, this checks anchor digests against the actual diff between the pinned commits and supporting lines against the revision-specific Git blobs. It also reconstructs ordinary chunk plans from pinned diffs and checks that each anchor belongs to the cited chunk, comparing recorded patch digests, lengths and line counts. For syntax-aware partitions actually changed by AST hints, the audit checks recorded linkage only and reports `unreplayed_chunk_anchors` separately. Add `--require-chunk-replay` to reject such findings. Add `--replay-review --require-chunk-replay` to rerun the original planner and context index on the pinned commits, including AST-adjusted chunks, and fail on any recorded plan, snippet metadata, caller-scan or anchor mismatch. Replay regenerates initial request inputs using the same review code and compares recorded metadata, not a stored prompt hash or provider receipt. It does not call a model, execute repository code, authenticate the report, or establish that a finding is correct. An empty report checks zero citations.
 
 ## Review output and limits
 
@@ -195,7 +195,7 @@ Status reflects engineering implementation, not validated model quality.
 | 2. Related test retrieval | Implemented | Direct and one-helper static links |
 | 2. Evidence verification | Implemented, opt-in | Exact quotes, optional support, bounded retry |
 | 2. Offline citation audit | Implemented | Anchor and supporting source integrity checks; ordinary chunk reconstruction |
-| 2. Syntax-aware chunk replay | Pending | Independently reconstruct AST-adjusted partitions |
+| 2. Full planning and context replay | Implemented; integration validation pending | Opt-in offline replay of AST-adjusted partitions, retrieval metadata and all file coverage |
 | 2. Broader retrieval and quality comparison | Pending | More languages, deeper/uncertain call resolution, controlled experiments |
 | 3. Agentic review | Planned | Specialized reviewers, investigation and verification loops, semantic deduplication |
 | 4. GitHub integration | Planned | PR review workflow, safe comment publishing and developer feedback |
