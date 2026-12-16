@@ -35,6 +35,9 @@ def _prompt(change, snippets):
         )
         if any(s["role"] == "test" for s in snippets):
             instruction += "Test snippets are static examples. No tests were executed. Do not claim pass or failure.\n"
+        if any("via" in s for s in snippets):
+            instruction += "For an indirect test, via identifies the helper and its call to the target. " \
+                           "A static call chain does not prove execution.\n"
         data["context"] = snippets
         return instruction + json.dumps(data, separators=(",", ":"))
     return instruction + json.dumps(data)
@@ -165,7 +168,7 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000,
                 row["chunks"].append(detail)
         coverage.append(row)
     return {"strategy": strategy, "syntax_aware": syntax_aware, "include_callers": include_callers,
-            "include_tests": include_tests,
+            "include_tests": include_tests, "test_depth": context.test_depth if include_tests else None,
             "caller_scan": context.caller_stats() if include_callers or include_tests else {},
             "findings": findings, "coverage": coverage,
             "complete": all(c["status"] == "reviewed" for c in coverage),

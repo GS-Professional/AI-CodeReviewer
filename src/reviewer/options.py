@@ -9,6 +9,8 @@ def add_review_options(parser):
                         help="Attach matching Python call sites with --strategy context")
     parser.add_argument("--include-tests", action="store_true",
                         help="Attach complete Python tests that call changed definitions with --strategy context")
+    parser.add_argument("--test-depth", type=int, choices=(1, 2),
+                        help="With --include-tests, allow direct calls (1, default) or one helper (2)")
     parser.add_argument("--syntax-aware", action="store_true",
                         help="Prefer Python definition and statement boundaries in oversized hunks")
     parser.add_argument("--max-chars", type=int, default=24000, help="Patch characters per request")
@@ -23,6 +25,8 @@ def validate_strategy(parser, args, *, offline=False):
         parser.error("--include-callers requires context review")
     if args.include_tests and (args.strategy != "context" or getattr(args, "preflight", False)):
         parser.error("--include-tests requires context review")
+    if args.test_depth is not None and not args.include_tests:
+        parser.error("--test-depth requires --include-tests")
     if args.syntax_aware and (args.strategy == "diff" or getattr(args, "preflight", False)):
         parser.error("--syntax-aware requires chunked or context review")
     if args.max_chars < 1 or not 1 <= args.max_context_chars <= 24000:

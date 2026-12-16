@@ -102,5 +102,34 @@
       "receiver": "JSONWebSignatureSerializer",
       "mro_index": 1
     }
+  },
+  {
+    "id": "click-default-program-name",
+    "repository": "click",
+    "base": "f5e47a6fc29c515c5c23bab297e1454c054844cb",
+    "head": "9dd12077eed3eb331ee23cb94ac6f70895f0329a",
+    "path": "src/click/testing.py",
+    "target": "CliRunner.get_default_prog_name",
+    "caller": "tests/test_testing.py",
+    "symbol": "test_runner",
+    "line": 25,
+    "receiver_hint": "constructor",
+    "test_span": [
+      12,
+      27
+    ],
+    "via": {
+      "path": "src/click/testing.py",
+      "symbol": "CliRunner.invoke",
+      "start": 349,
+      "end": 448,
+      "call_start": 405,
+      "call_end": 405,
+      "receiver_hint": "self",
+      "blobs": {
+        "LEFT": "e0df0d2a657fe19523957b85964b9956e5c78a30",
+        "RIGHT": "1ee12931eeebd89ca28fae60c68b6687630d6271"
+      }
+    }
   }
 ]

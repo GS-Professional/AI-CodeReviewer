@@ -56,6 +56,8 @@ ai-review HEAD~1 HEAD --repo /path/to/repo \
 
 The option can send unchanged test code, including decorators and parameter values. Combine it with `--include-callers` to see other uses within the same scan and context limits. Look for `role` set to `test` in the chunk metadata. The fields `call_start` and `call_end` identify the matching call inside that test.
 
+By default, `--include-tests` looks for direct calls. Add `--test-depth 2` to include tests that reach the change through one helper. For example, Click’s `test_runner` calls `CliRunner.invoke`, which calls `CliRunner.get_default_prog_name`. The reviewer can now retrieve that test when the last method changes. The `via` field records the helper and its call location. Direct examples take priority. The deeper search shares the existing scan limits, so it can visit fewer test files.
+
 Check `caller_scan` for each revision's file count and limits. A missing caller can mean the index ran out of space, the language feature was unsupported, or the call did not fit in the prompt. Findings must still point to a changed line.
 
 Python lookup follows direct calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops.
@@ -76,10 +78,11 @@ After [fetching the three public histories](evaluation/README.md#local-coverage-
 python scripts/check_pilot.py --repositories ./repos --syntax-aware
 python scripts/check_callers.py --repositories ./repos
 python scripts/check_callers.py --repositories ./repos --tests-only
+python scripts/check_callers.py --repositories ./repos --tests-only --test-depth 2
 ```
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
 
-The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. For the three labelled tests, the reviewer also retrieved all six expected test bodies and call ranges across the two revisions. These fixtures measure retrieval only.
+The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. Direct test lookup retrieved all six expected examples. At depth two, all eight expected examples matched, including the additional Click call chain on both revisions. These fixtures measure retrieval only.
 
 See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).
