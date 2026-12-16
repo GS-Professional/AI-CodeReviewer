@@ -1,5 +1,6 @@
 """Bounded reverse lookup of statically resolved Python calls in one Git tree."""
 from collections import Counter, defaultdict
+from itertools import zip_longest
 from pathlib import PurePosixPath
 
 MAX_FILES = 20
@@ -9,24 +10,57 @@ MAX_PER_FILE = 256
 MAX_SITES = 8
 
 
+def _test_file(path):
+    name = PurePosixPath(path).name
+    return name == "tests.py" or name.startswith("test_") or name.endswith("_test.py")
+
+
+def _scan_order(files, preferred, callers, tests):
+    folders = {PurePosixPath(path).parent for path in preferred}
+
+    def priority(path):
+        item = PurePosixPath(path)
+        test = "tests" in item.parts or item.name.startswith("test_")
+        return (path not in preferred, item.parent not in folders, test, path)
+
+    if not tests:
+        return sorted(files, key=priority)
+    modules = {p.parent.name if p.stem == "__init__" else p.stem
+               for p in map(PurePosixPath, preferred)}
+
+    def test_priority(path):
+        stem = PurePosixPath(path).stem.removeprefix("test_").removesuffix("_test")
+        return (stem not in modules, path not in preferred, path)
+
+    matching = sorted(filter(_test_file, files), key=test_priority)
+    if not callers:
+        return matching
+    # Share scan limits instead of scanning the repository twice.
+    ordinary = sorted((path for path in files if not _test_file(path)), key=priority)
+    return [path for pair in zip_longest(matching, ordinary) for path in pair if path is not None]
+
+
+def _test_priority(site):
+    # Names only break ties between tests with an already resolved call.
+    _, _, (owner, _, _), target, _ = site
+    return owner.rpartition(".")[2] != "test_" + target.rpartition(".")[2]
+
+
 class CallerIndex:
     """Build once per side. Only the normal resolver can establish a call edge."""
 
-    def __init__(self, files, preferred, read, resolve):
+    def __init__(self, files, preferred, read, resolve, *, callers=True, tests=False):
+        self.callers = callers
+        self.tests = tests
+        self.test_sites = defaultdict(list)
+        self.test_files = 0
         self.sites = defaultdict(list)
         self.notes = Counter()
         self.scanned = self.calls = self.resolved = 0
-        self.total = len(files)
         self.blobs = set()
         self._read = read
-        folders = {PurePosixPath(path).parent for path in preferred}
-
-        def priority(path):
-            item = PurePosixPath(path)
-            test = "tests" in item.parts or item.name.startswith("test_")
-            return (path not in preferred, item.parent not in folders, test, path)
-
-        ordered = sorted(files, key=priority)
+        ordered = _scan_order(files, preferred, callers, tests)
+        self.total = len(ordered)
         if len(ordered) > MAX_FILES:
             self.notes["file_limit"] = len(ordered) - MAX_FILES
         for path in ordered[:MAX_FILES]:
@@ -52,8 +86,14 @@ class CallerIndex:
         limit = min(MAX_PER_FILE, MAX_CALLS - self.calls)
         if len(source.calls) > limit:
             self.notes["call_limit"] += len(source.calls) - limit
-        for name, start, end, basis in source.calls[:limit]:
+        test_calls = {}
+        if self.tests and _test_file(path):
+            self.test_files += 1
+            test_calls = dict(source.test_calls)
+        for i, (name, start, end, basis) in enumerate(source.calls[:limit]):
             self.calls += 1
+            if not self.callers and i not in test_calls:
+                continue
             key = name, basis
             if key not in cache:
                 notes = set()
@@ -68,6 +108,19 @@ class CallerIndex:
                 continue  # Recursion supplies no independent usage example.
             self.resolved += 1
             key = (target_path, target, first)
+            if i in test_calls:
+                owner = source.symbols[test_calls[i]]
+                tests = self.test_sites[key]
+                # Retain the first resolved use in each distinct test.
+                if not any(t[0] == path and t[2] == owner for t in tests):
+                    evidence = dict(found.evidence, call_start=start, call_end=end)
+                    tests.append((path, source, owner, target, evidence))
+                    tests.sort(key=_test_priority)
+                    if len(tests) > MAX_SITES:
+                        tests.pop()
+                        self.notes["test_limit"] += 1
+            if not self.callers:
+                continue
             sites = self.sites[key]
             if any(p == path and s == start and e == end for p, _, s, e, _ in sites):
                 continue
@@ -82,6 +135,11 @@ class CallerIndex:
             # Store references only. Code is copied into the prompt at retrieval time.
             sites.append((path, source, start, end, found.evidence))
 
+    def lookup_tests(self, path, symbols):
+        groups = [self.test_sites.get((path, name, first), ()) for name, first, _ in symbols]
+        for row in zip_longest(*groups):
+            yield from (test for test in row if test is not None)
+
     def lookup(self, path, symbols):
         """Offer one site per definition before repeating a common target."""
         groups = []
@@ -92,7 +150,9 @@ class CallerIndex:
             ranked = []
             for site in sites:
                 caller_path = site[0]
-                ranked.append((caller_path == path, counts[caller_path], site))
+                # With a test already offered, prioritize examples from production code.
+                category = (caller_path == path, self.tests and _test_file(caller_path))
+                ranked.append((category, counts[caller_path], site))
                 counts[caller_path] += 1
             ranked.sort(key=lambda row: row[:2])
             groups.append((name, [row[2] for row in ranked]))
@@ -105,6 +165,10 @@ class CallerIndex:
                     yield caller_path, source, (owner[0], start, end), target, evidence
 
     def stats(self):
-        return dict(eligible_files=self.total, scanned_files=self.scanned,
-                    calls_examined=self.calls, resolved_sites=self.resolved,
-                    notes=dict(sorted(self.notes.items())))
+        result = dict(eligible_files=self.total, scanned_files=self.scanned,
+                      calls_examined=self.calls, resolved_sites=self.resolved,
+                      notes=dict(sorted(self.notes.items())))
+        if self.tests:
+            result.update(test_files_scanned=self.test_files,
+                          retained_test_links=sum(map(len, self.test_sites.values())))
+        return result

@@ -2,7 +2,7 @@
 
 A Python CLI that reviews changes between two Git commits using an OpenAI-compatible model. Each finding must point to a line the patch added or removed. The JSON report records which files were reviewed, skipped, or failed, so a partial review is visible even when the model returns no findings.
 
-**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions and call sites from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
+**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions, call sites and related tests from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
 
 ## Run locally
 
@@ -45,6 +45,17 @@ ai-review HEAD~1 HEAD --repo /path/to/repo \
   --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
 ```
 
+Use `--include-tests` when the expected behavior matters. A caller snippet might show only `result = runner.invoke(...)`. The full test can show what the next lines assert about the result. The reviewer looks for Python tests that call the changed definition and includes up to one complete test per revision per chunk. It never executes the tests.
+
+```sh
+ai-review HEAD~1 HEAD --repo /path/to/repo \
+  --strategy context --include-tests \
+  --endpoint http://localhost:11434/v1/chat/completions \
+  --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
+```
+
+The option can send unchanged test code, including decorators and parameter values. Combine it with `--include-callers` to see other uses within the same scan and context limits. Look for `role` set to `test` in the chunk metadata. The fields `call_start` and `call_end` identify the matching call inside that test.
+
 Check `caller_scan` for each revision's file count and limits. A missing caller can mean the index ran out of space, the language feature was unsupported, or the call did not fit in the prompt. Findings must still point to a changed line.
 
 Python lookup follows direct calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops.
@@ -64,10 +75,11 @@ After [fetching the three public histories](evaluation/README.md#local-coverage-
 ```sh
 python scripts/check_pilot.py --repositories ./repos --syntax-aware
 python scripts/check_callers.py --repositories ./repos
+python scripts/check_callers.py --repositories ./repos --tests-only
 ```
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
 
-The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. These fixtures measure retrieval only.
+The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. For the three labelled tests, the reviewer also retrieved all six expected test bodies and call ranges across the two revisions. These fixtures measure retrieval only.
 
 See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).

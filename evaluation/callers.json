@@ -30,7 +30,11 @@
     "target": "escape",
     "caller": "tests/test_escape.py",
     "symbol": "test_escape",
-    "line": 32
+    "line": 32,
+    "test_span": [
+      9,
+      32
+    ]
   },
   {
     "id": "click-runner-instance",
@@ -42,7 +46,11 @@
     "caller": "tests/test_testing.py",
     "symbol": "test_runner",
     "line": 29,
-    "receiver_hint": "constructor"
+    "receiver_hint": "constructor",
+    "test_span": [
+      16,
+      31
+    ]
   },
   {
     "id": "markupsafe-inline-instance",
@@ -55,7 +63,11 @@
     "symbol": "test_escaping",
     "line": 80,
     "end": 87,
-    "receiver_hint": "inline_constructor"
+    "receiver_hint": "inline_constructor",
+    "test_span": [
+      77,
+      89
+    ]
   },
   {
     "id": "itsdangerous-url-safe-super",

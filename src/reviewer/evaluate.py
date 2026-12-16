@@ -56,7 +56,10 @@ def prepare(cases, repositories: Path):
     return prepared
 
 def evaluate(cases, repositories: Path, model, max_chars=24000, *,
-             strategy="diff", max_context_chars=6000, syntax_aware=False, include_callers=False):
+             strategy="diff", max_context_chars=6000, syntax_aware=False, include_callers=False,
+             include_tests=False):
+    if include_tests and strategy != "context":
+        raise ValueError("Test retrieval requires context review")
     if include_callers and strategy != "context":
         raise ValueError("Caller retrieval requires context review")
     rows = []
@@ -65,7 +68,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
         context = None
         if strategy == "context" or syntax_aware:
             context = RepositoryContext(repositories / case["repository"], base, head, max_context_chars,
-                                        include_callers=include_callers)
+                                        include_callers=include_callers, include_tests=include_tests)
         report = review(diff, model, max_chars, strategy=strategy, context=context, syntax_aware=syntax_aware)
         predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
         rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
@@ -73,7 +76,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
         raise ValueError("Empty benchmark")
     tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
     return {"strategy": strategy, "syntax_aware": syntax_aware, "include_callers": include_callers,
-            "max_chars": max_chars, "max_context_chars": max_context_chars,
+            "include_tests": include_tests, "max_chars": max_chars, "max_context_chars": max_context_chars,
             "manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
             "micro": {"tp": tp, "fp": fp, "fn": fn,
                       "precision": tp/(tp+fp) if tp+fp else None,
@@ -97,7 +100,7 @@ def main():
     a = p.parse_args()
     validate_strategy(p, a, offline=a.preflight or a.no_findings_control)
     options = dict(strategy=a.strategy, max_context_chars=a.max_context_chars, syntax_aware=a.syntax_aware,
-                   include_callers=a.include_callers)
+                   include_callers=a.include_callers, include_tests=a.include_tests)
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)

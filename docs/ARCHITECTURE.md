@@ -12,7 +12,7 @@ flowchart TD
     D -->|chunked or context| F["Partition hunks and verify anchors"]
     E -->|Too large| S
     F -->|Cannot fit| S
-    F -->|context| G["Read Python definitions and optional callers"]
+    F -->|context| G["Read Python definitions, callers and tests"]
     E -->|Fits| H["Request model review"]
     F -->|chunked| H
     G --> H
@@ -81,6 +81,16 @@ The scan prioritizes changed files and neighboring package files before other so
 The context packer offers a caller from each revision before enclosing definitions, then a second caller after direct callees. It prioritizes cross-file uses and offers one example from each such file before repeating a file. This keeps a long method from crowding out all its uses. Each site must still fit the remaining budget. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
 
 Inspect `caller_scan.LEFT` and `caller_scan.RIGHT` for eligible and scanned files, calls examined, resolutions before deduplication, and notes on resource limits or unresolved inputs. `caller_scan_partial` in a chunk indicates scan limits or skipped inputs. A side can be absent if no indexed definition was reached. File completion measures patch review independently of caller coverage.
+
+### Optional test retrieval
+
+With `--strategy context --include-tests`, the reverse index scans Python files named `test_*.py`, `*_test.py` or `tests.py`. Files corresponding to a changed module come first. For example, `test_price.py` is a candidate for `price.py`. When caller retrieval is also enabled, the scan alternates test and other files, sharing the same per-revision file, blob and call limits. The additional scan priority can change which callers are found.
+
+The AST parser links a call to a top-level `test_*` function or a `test_*` method of a top-level class. It excludes calls in decorators, default arguments, nested helpers, lambdas and comprehensions. The resolver must link the call to the changed definition in that revision. A matching filename or test name alone cannot establish this link. A test can still be skipped, parametrized, conditionally executed or undiscoverable by its runner. The reviewer never imports or runs the test suite.
+
+The index retains up to eight distinct test definitions per target, with the first resolved call per test. Among resolved examples it favors `test_<method or function name>`. The packer tries up to eight candidates per side, offering tests before other snippets. It includes at most one test per side per chunk, with decorators and body intact. If one is too large it can try another. With both flags enabled, a compact caller remains eligible if the full test did not fit. Calls already shown in an included test are omitted from the additional caller examples.
+
+A snippet with `role` set to `test` records the test symbol, path, Git blob ID, side, full range, target and matching `call_start` and `call_end`. The report omits the code. The shared `caller_scan` section counts eligible files for the selected scan, parsed test files in `test_files_scanned` and retained target-to-test links in `retained_test_links`. The `test_limit` note indicates that candidates were dropped. These counts describe static lookup and cannot establish test coverage or pass rates.
 
 ## Validation and reliability
 
