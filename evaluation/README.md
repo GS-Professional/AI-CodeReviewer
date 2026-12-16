@@ -28,3 +28,36 @@ The control always emits no findings; it does not use a model or send code. It v
 ## Live experiment gate
 
 Use an approved endpoint supporting the chat-completions payload and max_tokens. Record the exact model version and pricing separately; token usage does not guarantee a bill. Retain the raw report, complete the report-bound independent judgment template, and publish measured results only with coverage and dataset limitations. A larger independently checked held-out benchmark remains required before comparative claims.
+
+## Local coverage comparison
+
+Fetch the three histories once. The runner leaves upstream code unexecuted.
+
+```sh
+mkdir -p repos
+git clone --no-checkout https://github.com/pallets/itsdangerous.git repos/itsdangerous
+git clone --no-checkout https://github.com/pallets/click.git repos/click
+git clone --no-checkout https://github.com/pallets/markupsafe.git repos/markupsafe
+python -m reviewer.evaluate evaluation/pilot.json --repositories repos --preflight
+python scripts/check_pilot.py --repositories repos
+```
+
+The script checks the no-findings scores, identical chunk plans across the two splitting strategies, and successful context retrieval on the pilot. All calls are simulated locally. The control always misses the three labelled locations. These results measure the amount of input processed and the number of requests it would take under ideal response conditions.
+
+| Patch limit | Strategy | Complete cases | Reviewed files | Simulated calls | Calls with context |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 24,000 | diff | 5/5 | 9/9 | 9 | 0 |
+| 24,000 | chunked | 5/5 | 9/9 | 9 | 0 |
+| 24,000 | context | 5/5 | 9/9 | 9 | 4 |
+| 1,500 | diff | 1/5 | 3/9 | 3 | 0 |
+| 1,500 | chunked | 5/5 | 9/9 | 28 | 0 |
+| 1,500 | context | 5/5 | 9/9 | 28 | 16 |
+
+To inspect individual snippets' provenance, generate a detailed offline report.
+
+```sh
+python -m reviewer.evaluate evaluation/pilot.json --repositories repos \
+  --no-findings-control --strategy context --max-chars 1500 > context-control.json
+```
+
+For authorized live comparisons, keep model, commit pairs, patch budget and request limits fixed. Compare `diff` with `chunked` to measure the effect of splitting, then compare `chunked` with `context` to isolate retrieval. Live context runs require both `--allow-send-code` and `--allow-send-context`. Record the context allowance, actual retrieval coverage, interpreter version, request counts and failures with each result. Human adjudication is required for semantic quality claims.
