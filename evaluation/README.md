@@ -138,3 +138,23 @@ python scripts/check_callers.py --repositories repos --tests-only --test-depth 2
 This check runs the three direct examples and a fourth [Click change](https://github.com/pallets/click/commit/9dd12077eed3eb331ee23cb94ac6f70895f0329a) with a 500-character patch limit. The small limit puts the edits to `CliRunner.invoke` and `CliRunner.get_default_prog_name` in separate chunks. That separation lets the check distinguish a test retrieved through the helper from one retrieved for an edit to the helper itself.
 
 On both revisions, [test_runner at line 25](https://github.com/pallets/click/blob/9dd12077eed3eb331ee23cb94ac6f70895f0329a/tests/test_testing.py#L12-L27) calls `CliRunner.invoke`. Its [call at line 405](https://github.com/pallets/click/blob/9dd12077eed3eb331ee23cb94ac6f70895f0329a/src/click/testing.py#L405) reaches `CliRunner.get_default_prog_name`. The check compares both call ranges, receiver hints, the full test and helper ranges, and the helper’s revision-specific Git blob ID. All eight expected examples matched. At depth one on the same small patches, the changed program-name method had no matching test. This check establishes a static link only.
+
+## Source citation replay
+
+```sh
+python scripts/check_citations.py --repositories repos
+```
+
+This offline control reads the five pinned pilot changes with a 500-character patch budget, syntax-aware splitting, caller retrieval and test depth two. It builds synthetic response quotes from the base and head Git blobs at the changed coordinates. It also samples the first nonblank context line available per request. The control appends extra text to one anchor quote in each response with findings, checks for a rejection, then submits the original records on retry.
+
+| Local check | Result |
+| --- | ---: |
+| Removed lines matched | 77 |
+| Added lines matched | 248 |
+| Supporting lines matched | 41 |
+| Altered responses rejected and repaired | 66 |
+| Inference requests | 0 |
+
+The script emits aggregate counts and the manifest fingerprint. The synthetic records exercise validation only. They are excluded from defect scoring. The ordinary no-findings control can also run with `--verify-citations`, but its empty responses cannot exercise quote matching.
+
+For live comparisons, record `verify_citations`, validation attempts, citation errors, coverage and request usage. A model that omits required quotes can lose coverage or consume extra requests. Inspect the reasoning separately during adjudication.

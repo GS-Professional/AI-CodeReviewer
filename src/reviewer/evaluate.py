@@ -57,7 +57,7 @@ def prepare(cases, repositories: Path):
 
 def evaluate(cases, repositories: Path, model, max_chars=24000, *,
              strategy="diff", max_context_chars=6000, syntax_aware=False, include_callers=False,
-             include_tests=False, test_depth=1):
+             include_tests=False, test_depth=1, verify_citations=False):
     if test_depth != 1 and not include_tests:
         raise ValueError("Test depth requires test retrieval")
     if include_tests and strategy != "context":
@@ -72,13 +72,15 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
             context = RepositoryContext(repositories / case["repository"], base, head, max_context_chars,
                                         include_callers=include_callers, include_tests=include_tests,
                                         test_depth=test_depth)
-        report = review(diff, model, max_chars, strategy=strategy, context=context, syntax_aware=syntax_aware)
+        report = review(diff, model, max_chars, strategy=strategy, context=context, syntax_aware=syntax_aware,
+                        verify_citations=verify_citations)
         predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
         rows.append({"id": ident, "base": base, "head": head, "score": score(expected, predicted), **report})
     if not rows:
         raise ValueError("Empty benchmark")
     tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
-    return {"strategy": strategy, "syntax_aware": syntax_aware, "include_callers": include_callers,
+    return {"strategy": strategy, "verify_citations": verify_citations,
+            "syntax_aware": syntax_aware, "include_callers": include_callers,
             "include_tests": include_tests, "test_depth": test_depth if include_tests else None,
             "max_chars": max_chars, "max_context_chars": max_context_chars,
             "manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
@@ -104,7 +106,8 @@ def main():
     a = p.parse_args()
     validate_strategy(p, a, offline=a.preflight or a.no_findings_control)
     options = dict(strategy=a.strategy, max_context_chars=a.max_context_chars, syntax_aware=a.syntax_aware,
-                   include_callers=a.include_callers, include_tests=a.include_tests, test_depth=a.test_depth or 1)
+                   include_callers=a.include_callers, include_tests=a.include_tests, test_depth=a.test_depth or 1,
+                   verify_citations=a.verify_citations)
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)

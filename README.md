@@ -2,7 +2,7 @@
 
 A Python CLI that reviews changes between two Git commits using an OpenAI-compatible model. Each finding must point to a line the patch added or removed. The JSON report records which files were reviewed, skipped, or failed, so a partial review is visible even when the model returns no findings.
 
-**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions, call sites and related tests from the exact commits under review. The project is experimental. Live defect-detection quality has yet to be measured.
+**Phase 2 is in progress.** The reviewer can now split large patches and retrieve Python definitions, call sites and related tests from the exact commits under review. It can also check model-provided source quotes against the exact review input. The project is experimental. Live defect-detection quality has yet to be measured.
 
 ## Run locally
 
@@ -70,6 +70,19 @@ The default budgets are 24,000 patch characters, 6,000 additional context JSON c
 
 Exit code 0 means every file completed review. Exit code 2 with a JSON report means at least one file was skipped or failed. A complete review can still miss defects.
 
+## Verify source citations
+
+Add `--verify-citations` to any review strategy to require a verbatim quote from the changed line for each finding. For example, if the patch replaces `return n + 1` with `return n - 1`, a finding on the added line must quote the new expression with its original indentation. A quote from the removed line fails even when the line numbers match.
+
+```sh
+ai-review HEAD~1 HEAD --repo /path/to/repo \
+  --strategy context --include-tests --verify-citations \
+  --endpoint http://localhost:11434/v1/chat/completions \
+  --model YOUR_MODEL --allow-send-code --allow-send-context > review.json
+```
+
+The reviewer also checks up to three optional supporting quotes against the snippets supplied in the same request. An invalid quote triggers a bounded retry. If validation still fails, the file is marked incomplete. Look for `citation_errors` in coverage and `citations` on accepted findings. The [citation format](docs/ARCHITECTURE.md#source-citation-checks) records hashes and locations. A matching quote establishes that the cited text was present. The defect claim still needs review.
+
 ## Reproduce the offline comparison
 
 After [fetching the three public histories](evaluation/README.md#local-coverage-comparison), run the following without a model or API key.
@@ -79,10 +92,13 @@ python scripts/check_pilot.py --repositories ./repos --syntax-aware
 python scripts/check_callers.py --repositories ./repos
 python scripts/check_callers.py --repositories ./repos --tests-only
 python scripts/check_callers.py --repositories ./repos --tests-only --test-depth 2
+python scripts/check_citations.py --repositories ./repos
 ```
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
 
 The [caller retrieval checks](evaluation/README.md#caller-retrieval-checks) found seven expected cross-file calls on both revisions of five historical changes, including two subclasses that use `super()`. Direct test lookup retrieved all six expected examples. At depth two, all eight expected examples matched, including the additional Click call chain on both revisions. These fixtures measure retrieval only.
+
+The [offline citation replay](evaluation/README.md#source-citation-replay) verified 325 changed-line quotes and 41 context quotes. It rejected all 66 deliberately altered responses.
 
 See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).

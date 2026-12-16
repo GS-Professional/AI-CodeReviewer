@@ -5,6 +5,8 @@ from .baseline import STRATEGIES
 def add_review_options(parser):
     parser.add_argument("--strategy", choices=STRATEGIES, default="diff",
                         help="Review whole files, split large patches, or add Python context")
+    parser.add_argument("--verify-citations", action="store_true",
+                        help="Require exact changed-line quotes and check optional context citations")
     parser.add_argument("--include-callers", action="store_true",
                         help="Attach matching Python call sites with --strategy context")
     parser.add_argument("--include-tests", action="store_true",
@@ -21,6 +23,8 @@ def add_review_options(parser):
 
 
 def validate_strategy(parser, args, *, offline=False):
+    if args.verify_citations and getattr(args, "preflight", False):
+        parser.error("--verify-citations requires review responses")
     if args.include_callers and (args.strategy != "context" or getattr(args, "preflight", False)):
         parser.error("--include-callers requires context review")
     if args.include_tests and (args.strategy != "context" or getattr(args, "preflight", False)):
