@@ -86,7 +86,7 @@ The stress run uses unusually small patches to exercise splitting behavior. The 
 python scripts/check_callers.py --repositories repos
 ```
 
-The [caller manifest](callers.json) pins five additional first-parent changes from the same public projects. Each expected use was checked against the source in both Git revisions. The script reviews each distinct commit pair once, with the labels withheld. It then compares seven expected call sites with the returned metadata. It never runs the upstream code or contacts a model.
+The direct caller check uses five first-parent changes in the [caller manifest](callers.json) from the same public projects. Each expected use was checked against the source in both Git revisions. The script reviews each distinct commit pair once, with the labels withheld. It then compares seven expected call sites with the returned metadata. It never runs the upstream code or contacts a model.
 
 | Change | Changed definition | Expected caller | Location on both revisions |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ python -m reviewer.evaluate evaluation/pilot.json --repositories repos \
 python scripts/check_callers.py --repositories repos --tests-only
 ```
 
-This check uses the three entries in [the caller manifest](callers.json) with a labelled `test_span`. It runs the offline control with `--include-tests` and compares the resulting metadata to the labels afterward. A match requires the full test range, the call range, the file, symbol, target and receiver evidence on the correct revision.
+This check uses the three direct examples in [the caller manifest](callers.json) with a labelled `test_span` and no `via` field. It runs the offline control with `--include-tests` and compares the resulting metadata to the labels afterward. A match requires the full test range, the call range, the file, symbol, target and receiver evidence on the correct revision.
 
 | Historical example | Expected test | Full definition | Matching call |
 | --- | --- | ---: | ---: |
@@ -128,3 +128,13 @@ This check uses the three entries in [the caller manifest](callers.json) with a 
 | [MarkupSafe tag stripping](https://github.com/pallets/markupsafe/blob/df5d58175f4bef854fb673bdb321aea3aba21993/tests/test_markupsafe.py#L77-L89) | `test_escaping` | 77–89 | 80–87 |
 
 All six expected ranges matched across the base and head revisions. The first example includes the parameter values from the decorator. The other two include assertions beyond the call itself. These are selected development examples. The check does not execute upstream tests or measure live defect detection.
+
+### Tests that call a helper
+
+```sh
+python scripts/check_callers.py --repositories repos --tests-only --test-depth 2
+```
+
+This check runs the three direct examples and a fourth [Click change](https://github.com/pallets/click/commit/9dd12077eed3eb331ee23cb94ac6f70895f0329a) with a 500-character patch limit. The small limit puts the edits to `CliRunner.invoke` and `CliRunner.get_default_prog_name` in separate chunks. That separation lets the check distinguish a test retrieved through the helper from one retrieved for an edit to the helper itself.
+
+On both revisions, [test_runner at line 25](https://github.com/pallets/click/blob/9dd12077eed3eb331ee23cb94ac6f70895f0329a/tests/test_testing.py#L12-L27) calls `CliRunner.invoke`. Its [call at line 405](https://github.com/pallets/click/blob/9dd12077eed3eb331ee23cb94ac6f70895f0329a/src/click/testing.py#L405) reaches `CliRunner.get_default_prog_name`. The check compares both call ranges, receiver hints, the full test and helper ranges, and the helper’s revision-specific Git blob ID. All eight expected examples matched. At depth one on the same small patches, the changed program-name method had no matching test. This check establishes a static link only.

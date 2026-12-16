@@ -30,7 +30,7 @@ class Source:
     classes: list[str] = field(default_factory=list)
     bases: dict = field(default_factory=dict)
     shadows: dict = field(default_factory=dict)
-    test_calls: list = field(default_factory=list)
+    body_calls: list = field(default_factory=list)
     definitions: dict = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -84,7 +84,9 @@ def _modules(path, level, module):
 
 class RepositoryContext:
     def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000, *,
-                 include_callers=False, include_tests=False):
+                 include_callers=False, include_tests=False, test_depth=1):
+        if type(test_depth) is not int or test_depth not in (1, 2) or (test_depth == 2 and not include_tests):
+            raise ValueError("Test depth must be 1 or 2 and depth 2 requires test retrieval")
         if not 1 <= max_chars <= 24000:
             raise ValueError("Context limit must be between 1 and 24000")
         self.repo = repo
@@ -94,6 +96,7 @@ class RepositoryContext:
         self.cache = {}
         self.include_callers = include_callers
         self.include_tests = include_tests
+        self.test_depth = test_depth
         self.caller_indexes = {}
         self.preferred = set()
         self.blocked = set()
@@ -133,6 +136,8 @@ class RepositoryContext:
                 command = [sys.executable, "-I", "-B", str(_PARSER)]
                 if self.include_tests:
                     command.append("--include-tests")
+                    if self.test_depth == 2:
+                        command.append("--include-helpers")
                 proc = subprocess.run(command, input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       timeout=3, check=True)
                 result = Source(text.split("\n"), **json.loads(proc.stdout)), None
@@ -284,7 +289,7 @@ class RepositoryContext:
             files = self.trees[self.refs[side]]
             self.caller_indexes[side] = CallerIndex(files, self.preferred | {path},
                                                     self._read, self._callee, callers=self.include_callers,
-                                                    tests=self.include_tests)
+                                                    tests=self.include_tests, test_depth=self.test_depth)
         index = self.caller_indexes[side]
         if index.notes:
             notes.add("caller_scan_partial")

@@ -86,7 +86,8 @@ def _instances(node, bindings):
 
 
 class Index(ast.NodeVisitor):
-    def __init__(self):
+    def __init__(self, *, include_helpers=False):
+        self.include_helpers = include_helpers
         self.scope = []
         self.name_chars = 0
         self.symbols = []
@@ -97,8 +98,8 @@ class Index(ast.NodeVisitor):
         self.instances = {}
         self.in_expression_scope = 0
         self.calls = []
-        self.test_scope = None
-        self.test_calls = []
+        self.body_scope = None
+        self.body_calls = []
         self.imports = {}
         self.statements = set()
         self.shadowed = []
@@ -131,8 +132,8 @@ class Index(ast.NodeVisitor):
         if self.name_chars > 512 * 1024:
             raise ValueError("Symbol index exceeds budget")
         self.symbols.append((name, start, node.end_lineno))
-        previous = self.receiver, self.instances, self.test_scope
-        self.test_scope = None
+        previous = self.receiver, self.instances, self.body_scope
+        self.body_scope = None
         self.instances = {}
         self.receiver = None
         function = not isinstance(node, ast.ClassDef)
@@ -150,12 +151,12 @@ class Index(ast.NodeVisitor):
         else:
             bindings = _bindings(node)
             self.instances = _instances(node, bindings)
-            # Link a call to its immediate test body, excluding decorators, defaults
+            # Link a call to its immediate function body, excluding decorators, defaults
             # and nested helpers. Positions also distinguish one-line definitions.
-            if node.name.startswith("test_") and (parent is None or
-                    (len(self.scope) == 2 and isinstance(parent, ast.ClassDef))):
+            supported = parent is None or (len(self.scope) == 2 and isinstance(parent, ast.ClassDef))
+            if supported and (self.include_helpers or node.name.startswith("test_")):
                 first = node.body[0]
-                self.test_scope = len(self.symbols) - 1, (first.lineno, first.col_offset)
+                self.body_scope = len(self.symbols) - 1, (first.lineno, first.col_offset)
             self.shadowed.append(bindings)
             params = node.args.posonlyargs + node.args.args
             if (isinstance(parent, ast.ClassDef) and params and params[0].arg in ("self", "cls")
@@ -165,7 +166,7 @@ class Index(ast.NodeVisitor):
         self.generic_visit(node)
         if function:
             self.shadowed.pop()
-        self.receiver, self.instances, self.test_scope = previous
+        self.receiver, self.instances, self.body_scope = previous
         self.scope.pop()
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = definition
@@ -203,17 +204,17 @@ class Index(ast.NodeVisitor):
             self.name_chars += len(name)
             if self.name_chars > 512 * 1024:
                 raise ValueError("Call index exceeds budget")
-            if self.test_scope and not self.in_expression_scope:
-                symbol, first = self.test_scope
+            if self.body_scope and not self.in_expression_scope:
+                symbol, first = self.body_scope
                 if (node.lineno, node.col_offset) >= first:
-                    self.test_calls.append((len(self.calls), symbol))
+                    self.body_calls.append((len(self.calls), symbol))
             self.calls.append((name, node.lineno, node.end_lineno, basis))
         self.generic_visit(node)
 
 
-def index(source, *, include_tests=False):
+def index(source, *, include_tests=False, include_helpers=False):
     tree = ast.parse(source)
-    result = Index()
+    result = Index(include_helpers=include_helpers)
     result.visit(tree)
     for stmt in tree.body:
         if not isinstance(stmt, (ast.ImportFrom, ast.Import)):
@@ -241,13 +242,14 @@ def index(source, *, include_tests=False):
     data = dict(symbols=result.symbols, classes=result.classes, calls=result.calls, imports=result.imports,
                 bases=result.bases, shadows=result.shadows, statements=sorted(result.statements))
     if include_tests:
-        data["test_calls"] = result.test_calls
+        data["body_calls"] = result.body_calls
     return data
 
 
 if __name__ == "__main__":
     try:
-        data = index(sys.stdin.buffer.read().decode("utf-8"), include_tests="--include-tests" in sys.argv)
+        data = index(sys.stdin.buffer.read().decode("utf-8"), include_tests="--include-tests" in sys.argv,
+                     include_helpers="--include-helpers" in sys.argv)
         output = json.dumps(data)
         if len(output) > 512 * 1024:
             sys.exit(2)

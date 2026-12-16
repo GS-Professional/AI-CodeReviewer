@@ -49,17 +49,20 @@ def _test_priority(site):
 class CallerIndex:
     """Build once per side. Only the normal resolver can establish a call edge."""
 
-    def __init__(self, files, preferred, read, resolve, *, callers=True, tests=False):
+    def __init__(self, files, preferred, read, resolve, *, callers=True, tests=False, test_depth=1):
         self.callers = callers
         self.tests = tests
+        self.indirect = test_depth == 2
         self.test_sites = defaultdict(list)
+        self.indirect_sites = defaultdict(list)
+        self._helper_calls = {}
         self.test_files = 0
         self.sites = defaultdict(list)
         self.notes = Counter()
         self.scanned = self.calls = self.resolved = 0
         self.blobs = set()
         self._read = read
-        ordered = _scan_order(files, preferred, callers, tests)
+        ordered = _scan_order(files, preferred, callers or self.indirect, tests)
         self.total = len(ordered)
         if len(ordered) > MAX_FILES:
             self.notes["file_limit"] = len(ordered) - MAX_FILES
@@ -73,6 +76,9 @@ class CallerIndex:
                 continue
             self.scanned += 1
             self._scan(files, path, source, resolve)
+        if self.indirect:
+            self._link_helpers(files)
+            self._helper_calls.clear()
 
     def read(self, oid):
         # Bound even reads performed while resolving imported symbols.
@@ -86,13 +92,13 @@ class CallerIndex:
         limit = min(MAX_PER_FILE, MAX_CALLS - self.calls)
         if len(source.calls) > limit:
             self.notes["call_limit"] += len(source.calls) - limit
-        test_calls = {}
-        if self.tests and _test_file(path):
+        test_file = self.tests and _test_file(path)
+        if test_file:
             self.test_files += 1
-            test_calls = dict(source.test_calls)
+        bodies = dict(source.body_calls) if self.tests else {}
         for i, (name, start, end, basis) in enumerate(source.calls[:limit]):
             self.calls += 1
-            if not self.callers and i not in test_calls:
+            if not self.callers and i not in bodies:
                 continue
             key = name, basis
             if key not in cache:
@@ -108,17 +114,15 @@ class CallerIndex:
                 continue  # Recursion supplies no independent usage example.
             self.resolved += 1
             key = (target_path, target, first)
-            if i in test_calls:
-                owner = source.symbols[test_calls[i]]
-                tests = self.test_sites[key]
-                # Retain the first resolved use in each distinct test.
-                if not any(t[0] == path and t[2] == owner for t in tests):
-                    evidence = dict(found.evidence, call_start=start, call_end=end)
-                    tests.append((path, source, owner, target, evidence))
-                    tests.sort(key=_test_priority)
-                    if len(tests) > MAX_SITES:
-                        tests.pop()
-                        self.notes["test_limit"] += 1
+            if i in bodies:
+                owner = source.symbols[bodies[i]]
+                evidence = dict(found.evidence, call_start=start, call_end=end)
+                if test_file and owner[0].rpartition(".")[2].startswith("test_"):
+                    self._retain_test(key, (path, source, owner, target, evidence))
+                elif self.indirect:
+                    helper = (path, owner[0], owner[1])
+                    # Only the first call for each helper-target pair is needed.
+                    self._helper_calls.setdefault((helper, key), (owner[2], evidence))
             if not self.callers:
                 continue
             sites = self.sites[key]
@@ -135,10 +139,38 @@ class CallerIndex:
             # Store references only. Code is copied into the prompt at retrieval time.
             sites.append((path, source, start, end, found.evidence))
 
+    def _retain_test(self, key, site, *, indirect=False):
+        """Keep distinct tests within one limit, reserving direct matches first."""
+        direct = self.test_sites.get(key, ())
+        tests = self.indirect_sites[key] if indirect else self.test_sites[key]
+        if any(t[0] == site[0] and t[2] == site[2] for t in tests):
+            return
+        if indirect and any(t[0] == site[0] and t[2] == site[2] for t in direct):
+            return
+        limit = MAX_SITES - len(direct) if indirect else MAX_SITES
+        tests.append(site)
+        tests.sort(key=_test_priority)
+        if len(tests) > limit:
+            tests.pop()
+            self.notes["test_limit"] += 1
+
+    def _link_helpers(self, files):
+        """Join only direct test calls with scanned helper bodies, never recursively."""
+        for (helper, target), (last, inner) in self._helper_calls.items():
+            path, name, first = helper
+            for test_path, source, owner, _, outer in self.test_sites.get(helper, ()):
+                if target == (test_path, owner[0], owner[1]):
+                    continue
+                via = dict(path=path, blob=files[path], symbol=name, start=first, end=last, **inner)
+                evidence = dict(outer, via=via)
+                self._retain_test(target, (test_path, source, owner, target[1], evidence), indirect=True)
+
     def lookup_tests(self, path, symbols):
-        groups = [self.test_sites.get((path, name, first), ()) for name, first, _ in symbols]
-        for row in zip_longest(*groups):
-            yield from (test for test in row if test is not None)
+        # A direct match to any changed symbol beats an indirect example.
+        for index in (self.test_sites, self.indirect_sites):
+            groups = [index.get((path, name, first), ()) for name, first, _ in symbols]
+            for row in zip_longest(*groups):
+                yield from (test for test in row if test is not None)
 
     def lookup(self, path, symbols):
         """Offer one site per definition before repeating a common target."""
@@ -171,4 +203,8 @@ class CallerIndex:
         if self.tests:
             result.update(test_files_scanned=self.test_files,
                           retained_test_links=sum(map(len, self.test_sites.values())))
+        if self.indirect:
+            indirect = sum(map(len, self.indirect_sites.values()))
+            result["retained_indirect_links"] = indirect
+            result["retained_test_links"] += indirect
         return result

@@ -86,11 +86,21 @@ Inspect `caller_scan.LEFT` and `caller_scan.RIGHT` for eligible and scanned file
 
 With `--strategy context --include-tests`, the reverse index scans Python files named `test_*.py`, `*_test.py` or `tests.py`. Files corresponding to a changed module come first. For example, `test_price.py` is a candidate for `price.py`. When caller retrieval is also enabled, the scan alternates test and other files, sharing the same per-revision file, blob and call limits. The additional scan priority can change which callers are found.
 
-The AST parser links a call to a top-level `test_*` function or a `test_*` method of a top-level class. It excludes calls in decorators, default arguments, nested helpers, lambdas and comprehensions. The resolver must link the call to the changed definition in that revision. A matching filename or test name alone cannot establish this link. A test can still be skipped, parametrized, conditionally executed or undiscoverable by its runner. The reviewer never imports or runs the test suite.
+The AST parser links a call to a top-level `test_*` function or a `test_*` method of a top-level class. It excludes calls in decorators, default arguments, nested helpers, lambdas and comprehensions. At the default depth of one, the resolver must link the call directly to the changed definition in that revision. A matching filename or test name alone cannot establish this link. A test can still be skipped, parametrized, conditionally executed or undiscoverable by its runner. The reviewer never imports or runs the test suite.
 
 The index retains up to eight distinct test definitions per target, with the first resolved call per test. Among resolved examples it favors `test_<method or function name>`. The packer tries up to eight candidates per side, offering tests before other snippets. It includes at most one test per side per chunk, with decorators and body intact. If one is too large it can try another. With both flags enabled, a compact caller remains eligible if the full test did not fit. Calls already shown in an included test are omitted from the additional caller examples.
 
 A snippet with `role` set to `test` records the test symbol, path, Git blob ID, side, full range, target and matching `call_start` and `call_end`. The report omits the code. The shared `caller_scan` section counts eligible files for the selected scan, parsed test files in `test_files_scanned` and retained target-to-test links in `retained_test_links`. The `test_limit` note indicates that candidates were dropped. These counts describe static lookup and cannot establish test coverage or pass rates.
+
+### Following one helper
+
+`--include-tests --test-depth 2` permits one intermediate function or method. The parser assigns calls to the body of their immediate top-level function or method on a top-level class. The same exclusions for decorators, nested definitions and expression scopes apply to both steps. The reverse index alternates test files and ordinary Python files within the existing file, blob and call limits, even when `--include-callers` is off.
+
+After scanning each revision, the index joins calls made by tests to calls inside a helper using the helper’s file, qualified name and first line. It uses only resolved calls from that revision and performs no additional reads during the join. Only direct test links can start a chain. The index keeps the first call from each helper to each target and discards a chain that returns to its originating test.
+
+The eight-test limit per target covers direct and indirect examples together. The packer tries direct matches across the changed definitions first. A test reached through multiple paths is retained once per target. A shared scan may run out of space before it reaches the relevant helper or test. A conditional branch, fixture or runtime override may also alter which calls execute.
+
+For an indirect test, `call_start` and `call_end` locate the call in the test. The nested `via` object records the helper’s path, Git blob ID, qualified symbol, definition range and the range of its call to the target. Each step carries its own receiver evidence when available. The helper body is not automatically included. Both the test and the metadata count toward the context budget. The report records `test_depth` and, at depth two, `caller_scan` includes `retained_indirect_links` as a subset of `retained_test_links`.
 
 ## Validation and reliability
 
