@@ -8,6 +8,7 @@ from pathlib import Path
 from .chunks import split_change
 from .diff import changes, git, iter_changed_lines, revision
 from .identity import fingerprint
+from .replay import replay_report
 
 
 def _digest(line):
@@ -33,7 +34,7 @@ def _replay_chunks(change, row, limit):
     return result
 
 
-def audit_report(repo, report, *, require_chunk_replay=False):
+def audit_report(repo, report, *, require_chunk_replay=False, replay_review=False):
     """Check cited source and recorded coverage; not model reasoning or authenticity."""
     if report.get("verify_citations") is not True:
         raise ValueError("Report was not generated with citation verification")
@@ -43,7 +44,8 @@ def audit_report(repo, report, *, require_chunk_replay=False):
     refs = {side: report[key] for side, key in (("LEFT", "base"), ("RIGHT", "head"))}
     if any(revision(repo, ref) != ref for ref in refs.values()):
         raise ValueError("Report must identify immutable commits")
-    patches = {c.path: c for c in changes(repo, refs["LEFT"], refs["RIGHT"]) if c.reviewable}
+    all_changes = changes(repo, refs["LEFT"], refs["RIGHT"])
+    patches = {c.path: c for c in all_changes if c.reviewable}
     if strategy != "diff":
         limit = report["limits"]["max_chars"]
         if type(limit) is not int or limit < 1:
@@ -54,6 +56,7 @@ def audit_report(repo, report, *, require_chunk_replay=False):
         if path in coverage:
             raise ValueError("Duplicate coverage path")
         coverage[path] = row
+    replay = replay_report(repo, report, all_changes) if replay_review else {}
     anchors, sources, plans = {}, {}, {}
     checked_support = checked_chunk_anchors = unreplayed_chunk_anchors = 0
     for finding in report["findings"]:
@@ -71,6 +74,8 @@ def audit_report(repo, report, *, require_chunk_replay=False):
             raise ValueError("Changed-line digest mismatch")
         patch_hash = citations["patch_sha256"]
         if strategy == "diff":
+            if row["status"] != "reviewed":
+                raise ValueError("Finding in failed whole-file review")
             if fingerprint(patches[path].patch) != patch_hash:
                 raise ValueError("Patch digest mismatch")
             contexts = []
@@ -81,11 +86,13 @@ def audit_report(repo, report, *, require_chunk_replay=False):
             if row.get("syntax_applied"):
                 if report.get("syntax_aware") is not True:
                     raise ValueError("Unexpected syntax-aware plan")
-                # AST-aware partitions need the original retrieval/planning state.
-                # Never count recorded linkage alone as independent chunk replay.
-                if require_chunk_replay:
+                # Without full replay, recorded linkage alone is not independent verification.
+                if replay_review:
+                    checked_chunk_anchors += 1
+                elif require_chunk_replay:
                     raise ValueError("Syntax-aware chunk replay unavailable")
-                unreplayed_chunk_anchors += 1
+                else:
+                    unreplayed_chunk_anchors += 1
             else:
                 if path not in plans:
                     plans[path] = _replay_chunks(patches[path], row, limit)
@@ -131,7 +138,7 @@ def audit_report(repo, report, *, require_chunk_replay=False):
             "checked_anchors": len(report["findings"]), "checked_support": checked_support,
             "checked_chunk_anchors": checked_chunk_anchors,
             "unreplayed_chunk_anchors": unreplayed_chunk_anchors,
-            "complete_review": report["complete"], "inference_requests": 0}
+            "complete_review": report["complete"], "inference_requests": 0, **replay}
 
 
 def main():
@@ -140,13 +147,16 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--require-chunk-replay", action="store_true",
                         help="Reject findings whose syntax-aware partition cannot be independently replayed")
+    parser.add_argument("--replay-review", action="store_true",
+                        help="Regenerate the complete review plan and context locally without inference")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
         data = stream.read(64 * 1024 * 1024 + 1)
     if len(data) > 64 * 1024 * 1024:
         parser.error("Report exceeds 64 MiB")
     try:
-        result = audit_report(args.repo, json.loads(data), require_chunk_replay=args.require_chunk_replay)
+        result = audit_report(args.repo, json.loads(data), require_chunk_replay=args.require_chunk_replay,
+                              replay_review=args.replay_review)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(2, f"Audit failed: {type(exc).__name__}\n")
     print(json.dumps(result, indent=2))
