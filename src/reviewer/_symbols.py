@@ -2,27 +2,34 @@
 import ast
 import json
 import sys
+from collections import Counter
 
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
 def _bindings(node):
-    """Conservatively identify names that may shadow module-level callees."""
-    names = set()
+    """Count potential writes without importing or evaluating reviewed code."""
+    names = Counter()
     stack = list(ast.iter_child_nodes(node))
     while stack:
         child = stack.pop()
         if isinstance(child, DEFINITIONS):
-            names.add(child.name)
+            names[child.name] += 1
             continue
         if isinstance(child, ast.Lambda):
             continue
         if isinstance(child, ast.arg):
-            names.add(child.arg)
-        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
-            names.add(child.id)
+            names[child.arg] += 1
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+            names[child.id] += 1
         elif isinstance(child, ast.alias):
-            names.add(child.asname or child.name.split(".")[0])
+            names[child.asname or child.name.split(".")[0]] += 1
+        elif isinstance(child, (ast.Global, ast.Nonlocal)):
+            names.update(child.names)
+        elif isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and child.name:
+            names[child.name] += 1
+        elif isinstance(child, ast.MatchMapping) and child.rest:
+            names[child.rest] += 1
         stack.extend(ast.iter_child_nodes(child))
     return names
 
@@ -37,11 +44,55 @@ def _dotted(node):
     return None
 
 
+def _annotation(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if all(part.isidentifier() for part in node.value.split(".")):
+            return node.value
+        return None
+    return _dotted(node)
+
+
+def _instances(node, bindings):
+    """Infer a receiver only from a single binding in the current scope."""
+    known = {}
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        args = node.args
+        for arg in args.posonlyargs + args.args + args.kwonlyargs:
+            annotation = _annotation(arg.annotation)
+            if annotation and bindings[arg.arg] == 1 and arg.arg not in ("self", "cls"):
+                known[arg.arg] = (annotation, "annotation", (node.body[0].lineno, 0))
+    for stmt in node.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+        elif isinstance(stmt, ast.AnnAssign):
+            target = stmt.target
+        else:
+            continue
+        if not isinstance(target, ast.Name) or bindings[target.id] != 1:
+            continue
+        value = stmt.value
+        if isinstance(value, ast.Call):
+            receiver = _dotted(value.func)
+            basis = "constructor"
+        elif isinstance(value, ast.Name) and value.id in known:
+            receiver, basis, _ = known[value.id]
+        else:
+            continue
+        if isinstance(stmt, ast.AnnAssign) and _annotation(stmt.annotation) != receiver:
+            continue
+        if receiver:
+            known[target.id] = (receiver, basis, (stmt.end_lineno, stmt.end_col_offset))
+    return known
+
+
 class Index(ast.NodeVisitor):
     def __init__(self):
         self.scope = []
         self.name_chars = 0
         self.symbols = []
+        self.classes = []
+        self.instances = {}
+        self.in_expression_scope = 0
         self.calls = []
         self.imports = {}
         self.statements = set()
@@ -53,6 +104,18 @@ class Index(ast.NodeVisitor):
             self.statements.add(node.lineno)
         return super().visit(node)
 
+    def visit_Module(self, node):
+        self.instances = _instances(node, _bindings(node))
+        self.generic_visit(node)
+
+    def expression_scope(self, node):
+        # Lambdas and comprehensions can shadow names in the containing scope.
+        self.in_expression_scope += 1
+        self.generic_visit(node)
+        self.in_expression_scope -= 1
+
+    visit_Lambda = visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = expression_scope
+
     def definition(self, node):
         parent = self.scope[-1] if self.scope else None
         self.scope.append(node)
@@ -62,24 +125,43 @@ class Index(ast.NodeVisitor):
         if self.name_chars > 512 * 1024:
             raise ValueError("Symbol index exceeds budget")
         self.symbols.append((name, start, node.end_lineno))
-        previous = self.receiver
+        previous = self.receiver, self.instances
+        self.instances = {}
         self.receiver = None
         function = not isinstance(node, ast.ClassDef)
-        if function:
-            self.shadowed.append(_bindings(node))
+        if not function:
+            self.classes.append(name)
+        else:
+            bindings = _bindings(node)
+            self.instances = _instances(node, bindings)
+            self.shadowed.append(bindings)
             params = node.args.posonlyargs + node.args.args
-            if isinstance(parent, ast.ClassDef) and params and params[0].arg in ("self", "cls"):
+            if (isinstance(parent, ast.ClassDef) and params and params[0].arg in ("self", "cls")
+                    and bindings[params[0].arg] == 1):
                 self.receiver = (params[0].arg, name.rpartition(".")[0])
         self.generic_visit(node)
         if function:
             self.shadowed.pop()
-        self.receiver = previous
+        self.receiver, self.instances = previous
         self.scope.pop()
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = definition
 
     def visit_Call(self, node):
         name = _dotted(node.func)
+        basis = None
+        if isinstance(node.func, ast.Attribute) and not self.in_expression_scope:
+            obj = node.func.value
+            if isinstance(obj, ast.Call):
+                owner = _dotted(obj.func)
+                if owner:
+                    name = f"{owner}.{node.func.attr}"
+                    basis = "inline_constructor"
+            elif isinstance(obj, ast.Name) and obj.id in self.instances:
+                owner, evidence, after = self.instances[obj.id]
+                if (node.lineno, node.col_offset) >= after:
+                    name = f"{owner}.{node.func.attr}"
+                    basis = evidence
         if name:
             first, _, rest = name.partition(".")
             if self.receiver and first == self.receiver[0] and rest:
@@ -90,7 +172,7 @@ class Index(ast.NodeVisitor):
             self.name_chars += len(name)
             if self.name_chars > 512 * 1024:
                 raise ValueError("Call index exceeds budget")
-            self.calls.append((name, node.lineno, node.end_lineno))
+            self.calls.append((name, node.lineno, node.end_lineno, basis))
         self.generic_visit(node)
 
 
@@ -121,7 +203,7 @@ def index(source):
                 for node in ast.walk(target):
                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                         result.imports[node.id] = None
-    return dict(symbols=result.symbols, calls=result.calls, imports=result.imports,
+    return dict(symbols=result.symbols, classes=result.classes, calls=result.calls, imports=result.imports,
                 statements=sorted(result.statements))
 
 

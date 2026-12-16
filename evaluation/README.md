@@ -86,7 +86,7 @@ The stress run uses unusually small patches to exercise splitting behavior. The 
 python scripts/check_callers.py --repositories repos
 ```
 
-The [caller manifest](callers.json) pins three additional first-parent changes from the same public projects. Each expected use was checked against the source in both Git revisions. The script passes only repository and commit identifiers to the reviewer and compares the resulting metadata with the labels afterward. It never runs the upstream code or contacts a model.
+The [caller manifest](callers.json) pins five additional first-parent changes from the same public projects. Each expected use was checked against the source in both Git revisions. The script passes only repository and commit identifiers to the reviewer and compares the resulting metadata with the labels afterward. It never runs the upstream code or contacts a model.
 
 | Change | Changed definition | Expected caller | Location on both revisions |
 | --- | --- | --- | --- |
@@ -94,7 +94,14 @@ The [caller manifest](callers.json) pins three additional first-parent changes f
 | [ItsDangerous exception chaining](https://github.com/pallets/itsdangerous/commit/fd08baf4409ecd8b23a977235ee0a36cb75d5037) | `base64_decode` | `JSONWebSignatureSerializer.load_payload` | [src/itsdangerous/jws.py, line 85](https://github.com/pallets/itsdangerous/blob/fd08baf4409ecd8b23a977235ee0a36cb75d5037/src/itsdangerous/jws.py#L85) |
 | [MarkupSafe string type check](https://github.com/pallets/markupsafe/commit/7add29c77b088299841e1017a7cd2f96133a6659) | `escape` | `test_escape` | [tests/test_escape.py, line 32](https://github.com/pallets/markupsafe/blob/7add29c77b088299841e1017a7cd2f96133a6659/tests/test_escape.py#L32) |
 
-The local check retrieved all six expected side-specific examples. It inspected 20 of 91 eligible Click files on each side, 18 of 18 ItsDangerous files and 11 of 11 MarkupSafe files. Call counts and retained sites have their own limits. These are development checks with a single expected caller per change. They cannot estimate exhaustive caller recall, false positives or model quality.
+The two additional instance-method cases also check the inference evidence. The MarkupSafe check verifies both ends of the multiline call.
+
+| Change | Changed method | Expected caller | Location on both revisions | Evidence |
+| --- | --- | --- | --- | --- |
+| [Click context settings](https://github.com/pallets/click/commit/90a2973f85fffc4d8a20effb2bcdff3f394c5e62) | `CliRunner.invoke` | `test_runner` | [tests/test_testing.py, line 29](https://github.com/pallets/click/blob/90a2973f85fffc4d8a20effb2bcdff3f394c5e62/tests/test_testing.py#L29) | `constructor` |
+| [MarkupSafe tag stripping](https://github.com/pallets/markupsafe/commit/df5d58175f4bef854fb673bdb321aea3aba21993) | `Markup.striptags` | `test_escaping` | [tests/test_markupsafe.py, lines 80–87](https://github.com/pallets/markupsafe/blob/df5d58175f4bef854fb673bdb321aea3aba21993/tests/test_markupsafe.py#L80-L87) | `inline_constructor` |
+
+The local check retrieved all ten expected side-specific examples. It inspected 20 of 91 eligible Click files on each side, all 18 ItsDangerous files and all 11 or 12 MarkupSafe files depending on the revision pair. Call counts and retained sites have their own limits. These are development checks with a single expected caller per change. They cannot estimate exhaustive caller recall, false positives or model quality.
 
 For an offline report showing the caller metadata on the original five cases, run the following command.
 

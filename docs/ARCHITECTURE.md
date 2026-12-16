@@ -48,15 +48,27 @@ For files requiring subdivision, `syntax_sides` identifies available indexes and
 
 These controls limit work and data exposure. The parser process is not a security sandbox. Review only approved repositories with trusted local Git configuration.
 
+### Resolving methods on Python instances
+
+Both lookup directions use the same static rules. The parser tracks simple bindings separately in each module and function body. It records a candidate class name and the evidence behind the match. The resolver then follows explicit imports and requires a unique class definition and a unique method declared in that class on the requested revision. Each parsed blob has a lookup table keyed by qualified definition name.
+
+| Example | `receiver_hint` | Evidence |
+| --- | --- | --- |
+| `client = Client()` followed by `client.send()` | `constructor` | Earlier direct assignment, optionally through a simple alias |
+| `Client().send()` | `inline_constructor` | Constructor expression on the same call |
+| `def run(client: Client)` with `client.send()` | `annotation` | A simple or dotted parameter type, including a quoted forward reference |
+
+An inferred method carries `receiver_hint` in both the prompt and the coverage metadata. Existing direct calls omit the field. Annotations are parsed as names and never evaluated. Multiple writes, assignments inside branches, conflicting typed assignments and unresolved classes suppress inference. The analysis skips inference inside lambdas and comprehensions. It does not follow object attributes, inherited methods, factory return types, union annotations or runtime changes to a class. An annotation or a constructor suggests a candidate whose runtime type may differ.
+
 ### Optional caller lookup
 
 With `--strategy context --include-callers`, the reviewer builds a reverse index lazily, once per revision. It reserves source needed by the chunk planner first, then changed files. Sensitive changes are excluded on both sides. The existing path, content, size, parser and consent checks apply to additional source as well.
 
 Each call goes through the forward resolver. A reverse lookup matches the resolved definition by repository path, qualified name and definition start line. An identical name in another file cannot establish a match by itself. Recursive calls within the same definition and calls already on the current patch's changed lines are omitted. Method edits normally target that method alone. Changes to `__init__` can also retrieve constructor calls.
 
-The scan prioritizes changed files and neighboring package files before other sources. It considers up to 20 files and 24 distinct blobs per revision, including blobs read during import resolution. It examines up to 256 call expressions per file and 2,048 per revision. The existing 64-blob case limit remains in force. The index retains up to eight sites per definition and favors examples from different files. Dynamic calls, instance types, inheritance, conditional imports and runtime rebinding remain incomplete.
+The scan prioritizes changed files and neighboring package files before other sources. It considers up to 20 files and 24 distinct blobs per revision, including blobs read during import resolution. It examines up to 256 call expressions per file and 2,048 per revision. The existing 64-blob case limit remains in force. The index retains up to eight sites per definition and favors examples from different files. Dynamic calls, inheritance, conditional imports and runtime rebinding remain incomplete.
 
-The context packer offers up to two sites per side. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
+The context packer offers a caller from each revision before enclosing definitions, then a second caller after direct callees. This keeps a long method from crowding out all its uses. Each site must still fit the remaining budget. A caller snippet contains the physical lines of the call expression, including any surrounding text on those lines. It shares the existing snippet and character limits. Metadata records the caller's enclosing symbol, path, blob ID and line range, with `role` set to `caller` and `target` naming the changed definition. The JSON coverage section omits the snippet body.
 
 Inspect `caller_scan.LEFT` and `caller_scan.RIGHT` for eligible and scanned files, calls examined, resolutions before deduplication, and notes on resource limits or unresolved inputs. `caller_scan_partial` in a chunk indicates scan limits or skipped inputs. A side can be absent if no indexed definition was reached. File completion measures patch review independently of caller coverage.
 
@@ -66,4 +78,4 @@ Every model response must pass the schema and match the specific chunk's file an
 
 ## Remaining work
 
-Large functions and edits in separate hunks may still span several requests. Future work includes instance-type resolution, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Future work includes inherited method resolution, broader language support, independently verified held-out cases, model comparisons, specialized review agents, evidence verification, semantic deduplication and GitHub integration.

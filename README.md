@@ -47,7 +47,9 @@ ai-review HEAD~1 HEAD --repo /path/to/repo \
 
 Check `caller_scan` for each revision's file count and limits. A missing caller can mean the index ran out of space, the language feature was unsupported, or the call did not fit in the prompt. Findings must still point to a changed line.
 
-Python lookup follows simple calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops. Dynamic dispatch and runtime changes can still make a suggested callee incorrect.
+Python lookup follows direct calls, `self` and `cls` methods, qualified imports and explicit package re-exports. It stops at cycles, ambiguity or four import hops.
+
+For a call such as `runner.invoke()`, the reviewer can use an earlier `runner = CliRunner()` assignment or a parameter annotation to find `CliRunner.invoke`. It also recognizes inline calls such as `Markup(text).striptags()`. The report records that evidence in `receiver_hint`. The class and method must both resolve in the same Git revision. Inherited methods, factory return types and dynamic dispatch can still leave calls unresolved or misidentified.
 
 The default budgets are 24,000 patch characters, 6,000 additional context JSON characters per request, 100 HTTP requests across the run, and 2,048 requested output tokens per call. Splitting can increase request count. Provider billing and token limits vary.
 
@@ -64,6 +66,6 @@ python scripts/check_callers.py --repositories ./repos
 
 On the five development cases, all strategies covered nine files at the default patch limit. At 1,500 characters, splitting covered nine files in 28 simulated calls. The whole-file baseline covered three files in three calls. This experiment measures coverage and request volume only.
 
-Three additional [caller retrieval cases](evaluation/README.md#caller-retrieval-checks) check specific cross-file uses on both sides of each change. All six expected sites were retrieved locally. These fixtures measure retrieval only.
+Five additional [caller retrieval cases](evaluation/README.md#caller-retrieval-checks) check specific cross-file uses on both sides of each change. All ten expected locations were retrieved across the two sides of each change. These fixtures measure retrieval only.
 
 See the [architecture](docs/ARCHITECTURE.md), [evaluation protocol](evaluation/README.md), and [Phase 1 evidence and open questions](docs/PHASE1_STATUS.md).

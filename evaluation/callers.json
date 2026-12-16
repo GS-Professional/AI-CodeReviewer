@@ -31,5 +31,30 @@
     "caller": "tests/test_escape.py",
     "symbol": "test_escape",
     "line": 32
+  },
+  {
+    "id": "click-runner-instance",
+    "repository": "click",
+    "base": "ac0e297ec2d7d78455a7d18ce306996e668c4a85",
+    "head": "90a2973f85fffc4d8a20effb2bcdff3f394c5e62",
+    "path": "src/click/testing.py",
+    "target": "CliRunner.invoke",
+    "caller": "tests/test_testing.py",
+    "symbol": "test_runner",
+    "line": 29,
+    "receiver_hint": "constructor"
+  },
+  {
+    "id": "markupsafe-inline-instance",
+    "repository": "markupsafe",
+    "base": "b74f397c4e41492d4fb8d123ddb2da54094c2a6b",
+    "head": "df5d58175f4bef854fb673bdb321aea3aba21993",
+    "path": "src/markupsafe/__init__.py",
+    "target": "Markup.striptags",
+    "caller": "tests/test_markupsafe.py",
+    "symbol": "test_escaping",
+    "line": 80,
+    "end": 87,
+    "receiver_hint": "inline_constructor"
   }
 ]
