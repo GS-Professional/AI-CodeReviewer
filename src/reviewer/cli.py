@@ -29,7 +29,7 @@ def main() -> int:
     if args.strategy == "context" or args.syntax_aware:
         context = RepositoryContext(args.repo, base, head, args.max_context_chars,
                                     include_callers=args.include_callers, include_tests=args.include_tests,
-                                    test_depth=args.test_depth or 1)
+                                    test_depth=args.test_depth or 1, lexical=args.lexical_context)
     report = review(changes(args.repo, base, head), model, args.max_chars,
                     strategy=args.strategy, context=context, syntax_aware=args.syntax_aware,
                     verify_citations=args.verify_citations)

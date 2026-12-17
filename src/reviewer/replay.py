@@ -68,11 +68,14 @@ def _run_replay(repo, report, changes, control):
     context_limit = report["limits"]["max_context_chars"]
     if type(limit) is not int or limit < 1 or type(context_limit) is not int or not 1 <= context_limit <= 24000:
         raise ValueError("Invalid replay limits")
+    lexical = report.get("lexical_context", False)
+    if type(lexical) is not bool or (lexical and strategy != "context"):
+        raise ValueError("Invalid lexical context flag")
     context = None
     if strategy == "context" or flags["syntax_aware"]:
         context = RepositoryContext(repo, report["base"], report["head"], context_limit,
                                     include_callers=flags["include_callers"], include_tests=flags["include_tests"],
-                                    test_depth=depth or 1)
+                                    test_depth=depth or 1, lexical=lexical)
     return review(changes, control, limit, strategy=strategy, context=context,
                   syntax_aware=flags["syntax_aware"], verify_citations=True, validation_attempts=1)
 

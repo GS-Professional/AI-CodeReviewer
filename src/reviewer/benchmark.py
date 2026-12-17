@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +24,7 @@ class Fixture:
     anchor: str
     side: str = "RIGHT"
     extra: tuple = ()
+    language: str = "python"
 
 
 # All code and oracles below are authored fixtures, not downloaded projects.
@@ -76,6 +79,40 @@ FIXTURES = (
             "    result = record"),
 )
 
+MULTILINGUAL = (
+    Fixture("js-unit-conversion", "duration.js",
+            "exports.millis = seconds => seconds * 1000;\n",
+            "exports.millis = seconds => {\n  const scale = 1000;\n  return seconds * scale;\n};\n",
+            "exports.millis = seconds => seconds * 100;\n",
+            "const assert = require('node:assert/strict'); const {delay} = require('./schedule.js'); assert.equal(delay(2), 2000); assert.equal(delay(0), 0);",
+            "exports.millis = seconds => seconds * 100;",
+            extra=(("schedule.js", "const {millis} = require('./duration.js');\nexports.delay = seconds => millis(seconds);\n"),),
+            language="javascript"),
+    Fixture("js-copy-isolation", "records.js",
+            "exports.withStatus = (record, status) => ({...record, status});\n",
+            "exports.withStatus = (record, status) => Object.assign({}, record, {status});\n",
+            "exports.withStatus = (record, status) => Object.assign(record, {status});\n",
+            "const assert = require('node:assert/strict'); const {withStatus} = require('./records.js'); const old = {status:'old'}; assert.equal(withStatus(old,'new').status,'new'); assert.equal(old.status,'old');",
+            "exports.withStatus = (record, status) => Object.assign(record, {status});",
+            language="javascript"),
+    Fixture("cpp-inclusive-limit", "limit.hpp",
+            "#pragma once\ninline bool allowed(int value, int maximum) {\n    return value <= maximum;\n}\n",
+            "#pragma once\ninline bool allowed(int value, int maximum) {\n    return maximum >= value;\n}\n",
+            "#pragma once\ninline bool allowed(int value, int maximum) {\n    return value < maximum;\n}\n",
+            '#include "client.hpp"\nint main() { return (can_send(3,3) && !can_send(4,3)) ? 0 : 42; }\n',
+            "    return value < maximum;",
+            extra=(("client.hpp", '#pragma once\n#include "limit.hpp"\ninline bool can_send(int n, int max) { return allowed(n, max); }\n'),),
+            language="cpp"),
+    Fixture("cpp-empty-total", "average.hpp",
+            "#pragma once\n#include <vector>\ninline double average(const std::vector<int>& xs) {\n    if (xs.empty()) return 0.0;\n    double total = 0; for (int x : xs) total += x;\n    return total / xs.size();\n}\n",
+            "#pragma once\n#include <vector>\ninline double average(const std::vector<int>& xs) {\n    const auto count = xs.size();\n    if (count == 0) return 0.0;\n    double total = 0; for (int x : xs) total += x;\n    return total / count;\n}\n",
+            "#pragma once\n#include <vector>\ninline double average(const std::vector<int>& xs) {\n    if (xs.empty()) return -1.0;\n    double total = 0; for (int x : xs) total += x;\n    return total / xs.size();\n}\n",
+            '#include "average.hpp"\nint main() { return (average({}) == 0.0 && average({2,4}) == 3.0) ? 0 : 42; }\n',
+            "    if (xs.empty()) return -1.0;",
+            language="cpp"),
+
+)
+
 
 def _git(repo, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -99,7 +136,9 @@ def _write(path, source):
     path.write_bytes(source.encode("utf-8"))
 
 
-def _oracle(repo, source):
+def _oracle(repo, source, language="python"):
+    if language != "python":
+        return _other_oracle(repo, source, language)
     # This executes only fixed authored fixtures in freshly created repositories.
     # Isolation flags avoid user site packages; this is not a security sandbox.
     wrapper = ("import sys\nsys.path.insert(0, '.')\ntry:\n"
@@ -110,14 +149,32 @@ def _oracle(repo, source):
                           timeout=10).returncode
 
 
-def build(root):
+def _other_oracle(repo, source, language):
+    """Only fixed bundled fixtures; do not compile or execute external repositories."""
+    if language == "javascript":
+        wrapper = "try { " + source + " } catch(e) { if(e.code === 'ERR_ASSERTION') process.exit(42); throw e; }"
+        return subprocess.run(["node", "--input-type=commonjs", "-e", wrapper], cwd=repo,
+                              env={**os.environ, "NODE_OPTIONS": ""}, capture_output=True, timeout=15).returncode
+    if language == "cpp":
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "oracle"
+            subprocess.run(["g++", "-std=c++17", "-I", str(repo), "-x", "c++", "-", "-o", str(exe)],
+                           input=source, text=True, cwd=repo, capture_output=True, check=True, timeout=30)
+            return subprocess.run([str(exe)], cwd=repo, capture_output=True, timeout=10).returncode
+    raise ValueError("Unsupported fixture language")
+
+
+def build(root, *, multilingual=False):
     """Create fresh Git histories; fail unless each regression oracle behaves as expected."""
+    fixtures = FIXTURES + MULTILINGUAL if multilingual else FIXTURES
+    if multilingual and not all(shutil.which(x) for x in ("node", "g++")):
+        raise RuntimeError("Multilingual fixtures require Node.js and g++")
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     repos = root / "repos"
     repos.mkdir()
     cases, evidence = [], []
-    for f in FIXTURES:
+    for f in fixtures:
         repo = repos / f.name
         repo.mkdir()
         _git(repo, "init", "--object-format=sha1", "--initial-branch=base", "--template=")
@@ -125,13 +182,13 @@ def build(root):
             _write(repo / name, code)
         _write(repo / f.path, f.base)
         base = _commit(repo, "Base")
-        if _oracle(repo, f.oracle) != 0:
+        if _oracle(repo, f.oracle, f.language) != 0:
             raise RuntimeError("Base oracle failed: " + f.name)
         for kind, source, expected_exit in (("clean", f.clean, 0), ("buggy", f.buggy, 42)):
             _git(repo, "checkout", "-b", kind, base)
             _write(repo / f.path, source)
             head = _commit(repo, "Change")
-            exit_code = _oracle(repo, f.oracle)
+            exit_code = _oracle(repo, f.oracle, f.language)
             if exit_code != expected_exit:
                 raise RuntimeError("Unexpected oracle result: " + f.name + "/" + kind)
             diff = changes(repo, base, head)
@@ -151,8 +208,8 @@ def build(root):
             evidence.append(dict(id=ident, oracle_sha256=fingerprint(f.oracle), base_exit=0, head_exit=exit_code))
     manifest = root / "manifest.json"
     manifest.write_text(json.dumps(cases, indent=2) + "\n", encoding="utf-8")
-    result = dict(mode="authored-development-fixtures", cases=len(cases), pairs=len(FIXTURES),
-                  manifest_sha256=fingerprint(cases), oracle_checks=len(FIXTURES) + len(cases), evidence=evidence)
+    result = dict(mode="authored-development-fixtures", cases=len(cases), pairs=len(fixtures),
+                  manifest_sha256=fingerprint(cases), oracle_checks=len(fixtures) + len(cases), evidence=evidence)
     (root / "oracle-results.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 
@@ -160,8 +217,9 @@ def build(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New directory; must not exist")
+    parser.add_argument("--multilingual", action="store_true", help="Also run bundled JavaScript and C++ fixtures")
     args = parser.parse_args()
-    print(json.dumps(build(args.output), indent=2))
+    print(json.dumps(build(args.output, multilingual=args.multilingual), indent=2))
     return 0
 
 

@@ -4,9 +4,9 @@
 
 AI-CodeReviewer is an experimental Python CLI for reviewing changes between two Git commits with an OpenAI-compatible language model. Instead of sending an entire repository to a model, it selects bounded diffs and relevant source context, validates findings against changed lines, and produces a structured report with explicit coverage and provenance.
 
-The reviewer combines deterministic Git and Python analysis with optional specialist model passes, a bounded evidence-based second opinion, and human-controlled GitHub pull-request publishing. It preserves rejected and uncertain claims for inspection rather than treating model agreement as proof.
+The reviewer combines deterministic Git, Python AST and language-neutral source analysis with optional specialist model passes, a bounded tool-guided repository investigation, and human-controlled GitHub pull-request publishing. It preserves rejected and uncertain claims for inspection rather than treating model agreement as proof.
 
-**Status:** Experimental v0.2. Engineering functionality spans all four phases. Live model quality, independent held-out evaluation and live GitHub publishing validation remain open.
+**Status:** Experimental v0.3. Engineering functionality spans all four phases. Live model quality, independent held-out evaluation and live GitHub publishing validation remain open.
 
 ## Why this project?
 
@@ -19,6 +19,7 @@ A diff-only reviewer may miss a regression caused by a changed function's caller
 | Git ingestion | Resolve immutable base/head commits; track added and removed lines |
 | Review strategies | Whole-file diff, bounded chunks, repository-aware context |
 | Python source analysis | AST-based definitions, imports, explicit re-exports and call resolution |
+| Multilingual context | Opt-in source windows and literal identifier references for non-Python text source |
 | Call graph heuristics | Constructors, annotations, self/cls, inherited methods and zero-argument super |
 | Related tests | Direct call or one intermediate helper; never executes reviewed tests |
 | Evidence validation | Strict finding schema, changed-line anchors, optional exact source citations |
@@ -27,8 +28,8 @@ A diff-only reviewer may miss a regression caused by a changed function's caller
 | Privacy | Explicit permission for diff/context transmission; best-effort sensitive-content filtering |
 | Evaluation | Pinned pilot cases, executable paired fixtures, baseline/panel comparison and human adjudication |
 | Specialist review | Correctness, interface contracts, reliability and testing perspectives |
-| Investigation | Bounded second opinion grounded in the original patch and snippets; exact and conservative model-assisted duplicate grouping |
-| GitHub integration | Audited, hash-approved preview and explicit non-blocking inline PR review |
+| Investigation | Bounded second opinion, optional model-directed read-only repository exploration, verified additional citations and conservative duplicate grouping |
+| GitHub integration | Live PR snapshot review, audited hash-approved preview and explicit non-blocking inline PR review |
 | Developer feedback | Report-bound human judgments and useful-finding rate |
 
 ## Architecture
@@ -44,7 +45,7 @@ flowchart TD
     E -->|Chunked| G["Bounded patch planner"]
     E -->|Context| G
     G --> H{"Retrieve context?"}
-    H -->|Yes| I["Revision-pinned Python AST and call index"]
+    H -->|Yes| I["Pinned Python AST or lexical context"]
     H -->|No| J["Build review prompt"]
     I --> J
     F --> J
@@ -143,7 +144,8 @@ ai-review HEAD~1 HEAD --repo /path/to/repo \
 | --- | --- |
 | `--strategy diff` | Default: one whole patch per eligible file |
 | `--strategy chunked` | Split large patches into bounded requests |
-| `--strategy context` | Add selected Python source to patch chunks |
+| `--strategy context` | Add selected source context to patch chunks |
+| `--lexical-context` | Add source windows and literal references for non-Python files |
 | `--syntax-aware` | Prefer definition and statement boundaries |
 | `--include-callers` | Retrieve resolved caller examples |
 | `--include-tests` | Retrieve related full test definitions |
@@ -160,14 +162,29 @@ ai-review-panel HEAD~1 HEAD --repo /path/to/repo \
   --strategy context --syntax-aware --include-callers --include-tests \
   --endpoint http://localhost:11434/v1/chat/completions \
   --model YOUR_MODEL --allow-send-code --allow-send-context \
+  --lexical-context --explore-rounds 2 \
   --max-requests 100 --max-investigations 32 > panel.json
 ```
 
-Citation verification is mandatory in panel mode. Use `--strategy diff` to avoid transmitting extra context. The logical call cap and HTTP attempt cap both apply across the run. A malformed verdict or exhausted budget leaves candidates unverified and returns exit code 2; uncertain or rejected verdicts remain visible but are not promoted to the final findings. Investigation is a second opinion over supplied evidence, not an arbitrary tool-using agent or an independent proof.
+Citation verification is mandatory in panel mode. Use `--strategy diff` to avoid transmitting extra context. The logical call cap and HTTP attempt cap both apply across the run. A malformed verdict or exhausted budget leaves candidates unverified and returns exit code 2; uncertain or rejected verdicts remain visible but are not promoted to the final findings. With `--explore-rounds 1..4`, an investigator may request more evidence from either pinned commit using three read-only operations: list eligible paths, read up to 60 source lines, or search for an exact identifier. The same logical/HTTP budgets apply; at most 128 tool calls and 64 source blobs are allowed across an investigation run. The report records each operation and result digest, plus checked line citations, not raw tool result contents. Offline audit reproduces the operations and verifies citations. This is an agentic evidence-gathering loop, not shell access or independent proof. The default of zero extra rounds retains the original second-opinion mode. Additional source transmission always requires context consent.
+
+For non-Python files, lexical context is deliberately heuristic. It is not a language-specific parser or call graph; it finds source windows and literal references within bounded regular Git blobs.
 
 ### GitHub pull-request review
 
-Use a trusted local clone containing the current PR base tip, merge base and head commits. Generate a citation-enabled review against the unique merge base and the PR head commit, not the working tree. With a narrowly scoped GitHub token in the `GITHUB_TOKEN` environment variable, prepare a preview:
+Use a trusted local clone containing the current PR base tip and head commits with their history. The local checkout need not be switched to the PR branch. With a narrowly scoped GitHub token in the `GITHUB_TOKEN` environment variable, the read-only workflow resolves the live PR, computes the unique merge base and runs the reviewer directly:
+
+```sh
+ai-review-pr OWNER/REPO 123 --repo /path/to/repo \
+  --strategy context --syntax-aware --include-callers --include-tests \
+  --lexical-context --explore-rounds 2 \
+  --endpoint http://localhost:11434/v1/chat/completions \
+  --model YOUR_MODEL --allow-send-code --allow-send-context > panel.json
+```
+
+The command never fetches or checks out code itself. If the required objects are missing, obtain them from your trusted remote and rerun; the command rechecks PR revisions after inference and returns a report bound to the reviewed PR snapshot. Alternatively, generate a citation-enabled report from the exact merge base and head with the ordinary review CLI.
+
+Prepare a read-only preview:
 
 ```sh
 ai-review-github panel.json OWNER/REPO 123 --repo /path/to/repo > preview.json
@@ -180,7 +197,7 @@ ai-review-github panel.json OWNER/REPO 123 --repo /path/to/repo \
   --publish --approve-plan APPROVED_PLAN_SHA256
 ```
 
-The publisher re-audits the report, checks the live PR merge base and head, and verifies each comment against GitHub's patch text. It will not publish incomplete reports, stale revisions, unsupported anchors or potentially sensitive comments. It sends one non-blocking COMMENT review (not an approval or request for changes), checks prior review markers, and does not retry an ambiguous write. Preview requires read access; publication requires pull-request write access. There is an unavoidable race between the final live PR check and the API write; the review is explicitly pinned to the inspected head commit. Concurrent independent publishers can also race. No GitHub Actions or automatic checkout of untrusted PR code is required.
+The publisher re-audits the report, checks the live PR merge base and head, and verifies each comment against GitHub's patch text. It will not publish incomplete reports, stale revisions, unsupported anchors or potentially sensitive comments. It sends one non-blocking COMMENT review (not an approval or request for changes), checks prior report and content review markers (including repeated identical comments from a new report), and does not retry an ambiguous write. Preview requires read access; publication requires pull-request write access. There is an unavoidable race between the final live PR check and the API write; the review is explicitly pinned to the inspected head commit. Concurrent independent publishers can also race. No GitHub Actions or automatic checkout of untrusted PR code is required.
 
 ### Developer feedback
 
@@ -234,6 +251,9 @@ AI-CodeReviewer/
 │   ├── inheritance.py      # Static method resolution
 │   ├── baseline.py         # Review orchestration and retries
 │   ├── panel.py            # Specialist routing, investigation and grouping
+│   ├── repository.py       # Read-only repository tools and multilingual context
+│   ├── explore.py          # Tool-guided evidence loop and offline replay
+│   ├── pr.py               # Live PR snapshot review orchestration
 │   ├── github.py           # Audited PR preview and explicit publication
 │   ├── feedback.py         # Report-bound developer feedback
 │   ├── model.py            # HTTP model adapter and usage tracking
@@ -271,13 +291,16 @@ Status reflects engineering implementation, not validated model quality.
 | 2. Evidence verification | Implemented, opt-in | Exact quotes, optional support, bounded retry |
 | 2. Offline citation audit | Implemented | Anchor and supporting source integrity checks; ordinary chunk reconstruction |
 | 2. Full planning and context replay | Implemented; local integration tested | Opt-in offline replay of AST-adjusted partitions, retrieval metadata and all file coverage |
-| 2. Executable development benchmark | Implemented, locally tested | Eight paired scenarios; 16 cases; regression oracles outside reviewed Git histories |
+| 2. Executable development benchmark | Implemented, locally tested | 12 paired scenarios; 24 cases with optional JavaScript/C++ fixtures; oracles outside reviewed histories |
 | 2. Report comparison | Implemented, locally tested | Recomputed exact-location metrics, common completed subset, clean alerts and pair success |
-| 2. Broader retrieval and held-out evaluation | Pending | More languages, deeper/uncertain call resolution, independent held-out cases and live experiments |
+| 2. Multilingual context | Implemented; locally tested | Bounded source windows and literal cross-file references for supported text formats |
+| 2. Advanced language-specific retrieval | Research extension | Full semantic parsing and call resolution beyond Python |
+| 2. Independent held-out evaluation | Open | Independently curated cases and live experiments |
 | 3. Specialist review | Implemented; local integration tested | Four roles, shared budgets, original reports and exact groups |
-| 3. Investigation and deduplication | Implemented; local integration tested | Bounded second opinion, constrained same-anchor semantic duplicate decisions; no arbitrary tool use |
+| 3. Investigation and deduplication | Implemented; local integration tested | Bounded second opinion and same-anchor semantic duplicate decisions; optional read-only exploration |
+| 3. Tool-directed exploration and evidence replay | Implemented; locally tested | Pinned file listing, line reads, symbol search, verified evidence and replayable trace |
 | 3. Panel evaluation | Implemented; local integration tested | Panel-compatible scoring, comparison, provenance and audit |
-| 4. GitHub PR workflow | Implemented; local mock integration tested | Live PR metadata and patch validation, dry-run preview, explicitly approved COMMENT review |
+| 4. GitHub PR workflow | Implemented; local mock integration tested | Direct PR snapshot review, stale revision and patch validation, dry-run preview, explicitly approved COMMENT review, repeat-content guard |
 | 4. Developer feedback | Implemented; locally tested | Report-bound per-finding judgments |
 | 4. Live deployment validation | Open | Real PR publication with an authorized token and provider; no automatic Actions deployment |
 
@@ -285,8 +308,7 @@ No completion percentage is assigned because the research and future integration
 
 ## Evaluation and reproducibility
 
-Local v0.2 verification on Python 3.12 and Git 2.56: all 189 unit and integration tests passed, including 9 new panel, benchmark, feedback and mocked GitHub workflow tests. The executable development benchmark validated all 24 regression-oracle executions. Both single-pass and four-role panel offline controls completed 16/16 cases (16 and 64 control calls respectively), with zero inference requests. These are software checks, not evidence of live model accuracy or actual GitHub publication.
-
+Local v0.3 verification on Python 3.12 and Git 2.56: all 201 tests passed, including the new read-only tool loop, exact citation replay, multilingual context, loopback model transport and PR workflow tests. The expanded development benchmark passed all 36 oracle checks. Both single and four-role panel offline controls completed 24/24 cases (24 and 96 control calls), with zero inference requests. These are software checks, not live model quality or real GitHub publication evidence.
 
 The current pilot comprises five development cases from three public Python repositories. Historical offline checks recorded:
 
@@ -313,10 +335,10 @@ python scripts/check_citations.py --repositories ./repos
 
 ### Executable paired development benchmark
 
-Generate eight deliberately authored regression scenarios (16 buggy/clean cases), verify the three versions of each scenario against its regression oracle, and create immutable Git histories:
+Generate eight Python scenarios (16 buggy/clean cases), or add four JavaScript/C++ scenarios with `--multilingual` (24 cases total; requires Node.js and g++), verify the three versions of each scenario against its regression oracle, and create immutable Git histories:
 
 ```sh
-python -m reviewer.benchmark ./generated-benchmark
+python -m reviewer.benchmark ./generated-benchmark --multilingual
 python -m reviewer.evaluate ./generated-benchmark/manifest.json \
   --repositories ./generated-benchmark/repos --no-findings-control > diff-control.json
 python -m reviewer.evaluate ./generated-benchmark/manifest.json \
@@ -325,7 +347,7 @@ python -m reviewer.evaluate ./generated-benchmark/manifest.json \
 python -m reviewer.compare ./generated-benchmark/manifest.json diff-control.json context-control.json
 ```
 
-The output directory must not already exist. The generator only executes its own fixed, authored regression code in fresh repositories. Oracles and labels are not committed into the reviewed histories. A local generation run verified all 24 oracle executions; all eight clean changes passed and all eight defective changes triggered an assertion failure. These are development fixtures, not independent test data, and offline controls do not demonstrate model accuracy. Comparison recomputes location scores, reports all cases and the common completed subset separately, and preserves usage and timing information.
+The output directory must not already exist. The generator only executes its own fixed, authored regression code in fresh repositories. Oracles and labels are not committed into the reviewed histories. The expanded local generation run verified all 36 oracle executions: 12 base and 12 clean variants passed, and 12 defective variants failed their designated regression assertion or check. These are development fixtures, not independent test data, and offline controls do not demonstrate model accuracy. Comparison recomputes location scores, reports all cases and the common completed subset separately, and preserves usage and timing information.
 
 Panel evaluation uses the same manifest with `--panel --verify-citations` (plus `--no-findings-control` for the offline negative comparator). Reports can be compared to single-review reports through the same comparison command.
 

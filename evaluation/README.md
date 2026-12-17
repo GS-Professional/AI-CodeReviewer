@@ -202,3 +202,20 @@ python -m reviewer.compare ./generated-benchmark/manifest.json context-control.j
 ```
 
 Score supported panel suggestions with the same exact-location proxy; the full per-role reports and unsupported groups are available for human analysis. Compare complete and incomplete cases without conflating patch coverage and investigation completion. No synthetic control establishes live model performance.
+
+
+## Multilingual and exploration controls (v0.3)
+
+The optional multilingual benchmark adds two JavaScript and two C++ paired scenarios to the original eight Python scenarios. The generator runs only authored fixtures, with Node.js and g++, and keeps the oracles outside the committed histories. It checks all 36 base/clean/buggy outcomes and writes a 24-case immutable manifest.
+
+```sh
+python -m reviewer.benchmark ./generated-multilingual --multilingual
+python -m reviewer.evaluate ./generated-multilingual/manifest.json \
+  --repositories ./generated-multilingual/repos --no-findings-control > single.json
+python -m reviewer.evaluate ./generated-multilingual/manifest.json \
+  --repositories ./generated-multilingual/repos --panel --strategy context \
+  --include-callers --lexical-context --explore-rounds 2 --no-findings-control > exploration.json
+python -m reviewer.compare ./generated-multilingual/manifest.json single.json exploration.json
+```
+
+The negative comparator produces no candidates, so it does not exercise additional read rounds. Dedicated integration tests use deterministic model responses to exercise actual read requests, source-line verification, trace replay and loopback HTTP transport. For live experiments remove the control flag and explicitly authorize diff and context transmission, provide a configured endpoint/model and compare matched configurations. These authored development cases are not independent or held-out model-quality evidence.
