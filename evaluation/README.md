@@ -219,3 +219,22 @@ python -m reviewer.compare ./generated-multilingual/manifest.json single.json ex
 ```
 
 The negative comparator produces no candidates, so it does not exercise additional read rounds. Dedicated integration tests use deterministic model responses to exercise actual read requests, source-line verification, trace replay and loopback HTTP transport. For live experiments remove the control flag and explicitly authorize diff and context transmission, provide a configured endpoint/model and compare matched configurations. These authored development cases are not independent or held-out model-quality evidence.
+
+## Historical challenge and quality gate
+
+The v1.0 [challenge](challenge.json) has 11 cases from three repositories distinct from the original pilot: three historical introductions and four reverse-fix/forward-fix pairs. The [provenance](CHALLENGE_PROVENANCE.md) records source commits and rationale. This set was curated during development; it is not independently adjudicated or guaranteed held out from pretraining. Fix-direction controls have no designated defect, not a guarantee of bug-free code.
+
+Fetch pinned Git objects without checkout (a new destination is required):
+
+```sh
+python scripts/fetch_challenge.py ./challenge-repos
+python -m reviewer.evaluate evaluation/challenge.json --repositories ./challenge-repos --strategy chunked --syntax-aware --no-findings-control > single.json
+python -m reviewer.evaluate evaluation/challenge.json --repositories ./challenge-repos --panel --strategy context --syntax-aware --structured-context --include-callers --include-tests --explore-rounds 2 --no-findings-control > panel.json
+python -m reviewer.compare evaluation/challenge.json single.json panel.json
+python -m reviewer.adjudicate evaluation/challenge.json panel.json --template > control-judgments.json
+ai-review-gate evaluation/challenge.json panel.json control-judgments.json --development-manifest evaluation/pilot.json
+```
+
+The final command is expected to return 2. The control deliberately produces no findings and no inference requests. To assess a live model, first obtain approval to send repository data to the chosen endpoint; run the same evaluation with the endpoint/model and required source-consent options instead of the control flag. Create the report-bound judgment template, have independent humans assess every finding and known-defect match, and pass the reviewed judgment file to the quality gate with every development manifest and the independence attestation if justified. Keep provider identity, run flags, actual cost and latency with the artifacts. Never substitute simulated responses for a live model experiment.
+
+The gate requires a minimum number of cases, repository aliases and designated defects, plus minimum completed-case coverage, known-defect recall and unique useful-finding rate. It is not a proof of generalization. For genuine held-out evaluation, freeze code/thresholds and use independently selected cases not consulted during development.

@@ -18,6 +18,8 @@ def add_review_options(parser):
     parser.add_argument("--max-chars", type=int, default=24000, help="Patch characters per request")
     parser.add_argument("--max-context-chars", type=int, default=6000,
                         help="Additional JSON characters for Python context (1 to 24000)")
+    parser.add_argument("--structured-context", action="store_true",
+                        help="Add named-function and call-shape context for JS/TS and C-family source")
     parser.add_argument("--lexical-context", action="store_true",
                         help="Add bounded source windows and literal references for non-Python files")
     parser.add_argument("--allow-send-context", action="store_true",
@@ -27,6 +29,8 @@ def add_review_options(parser):
 def validate_strategy(parser, args, *, offline=False):
     if args.verify_citations and getattr(args, "preflight", False):
         parser.error("--verify-citations requires review responses")
+    if getattr(args, "structured_context", False) and (args.strategy != "context" or getattr(args, "preflight", False)):
+        parser.error("--structured-context requires context review")
     if getattr(args, "lexical_context", False) and (args.strategy != "context" or getattr(args, "preflight", False)):
         parser.error("--lexical-context requires context review")
     if args.include_callers and (args.strategy != "context" or getattr(args, "preflight", False)):

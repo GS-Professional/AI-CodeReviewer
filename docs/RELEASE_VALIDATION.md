@@ -68,3 +68,27 @@ python -m reviewer.compare ./generated-multilingual/manifest.json single.json pa
 ## Scope and remaining validation
 
 v0.3 closes the earlier engineering gaps for bounded model-directed exploration, non-Python lexical evidence and PR snapshot orchestration, with offline source replay. It intentionally does not execute reviewed code or offer arbitrary shell or network tools. Dedicated non-Python semantic analysis remains a possible extension. No real provider evaluation or authorized live GitHub review was performed; the deterministic loopback tests and mocked GitHub API do not demonstrate actual provider quality or remote publishing behavior. Independently curated held-out cases and live experiments remain research and deployment gates.
+
+# v1.0 local validation
+
+Baseline: phase-2-citation-verification at 15bd31f9df079b1a65f4867e0dcae011bff1ad89. This release consolidates the four engineering phases, adding structural context, a public historical challenge, explicit empirical gate, readable reports and read-only draft PR support.
+
+| Check | Observed result |
+| --- | --- |
+| Full local regression and integration suite | 209/209 passed (8 new tests) |
+| Authored multilingual regression oracles | 36/36 expected outcomes across 12 pairs |
+| Authored single / panel offline controls | 24/24 and 24/24 complete; 24 and 96 control calls |
+| Public historical challenge preflight | 11/11 cases, seven known-defect anchors on immutable Git diffs |
+| Historical single / panel offline controls | 11/11 and 11/11 complete; 34 and 136 control calls |
+| Manifest-bound comparisons | Both authored and historical comparisons completed |
+| Empirical gate on historical negative control | Correctly refused: no live model, usage or independent attestation; recall and usefulness below targets |
+| Live public PR #3 snapshot read | All 31 GitHub changed-file entries obtained; base/head binding verified before/after |
+| Local review and replay of that snapshot | 30/31 files reviewed; 31 reconstructed units; sensitive-looking test fixture skipped, report correctly incomplete |
+| Draft publication protection | Correctly refused; no remote review comments submitted |
+| Compilation, editable installation, CLI help | Passed |
+
+The historical challenge manifest fingerprint is `32e920812b7a4962eb061b845e20f192edce90239557f61f1958f387e1c63b3f`. Its three repositories are disjoint from the original pilot; the four reverse/forward pairs are controls based on actual existing Git object pairs. No upstream source was executed. The historical and authored evaluations used only the no-findings comparator, with zero inference requests; seven and twelve designated defects respectively remain intentionally undetected. These numbers are not actual AI recall.
+
+The public PR smoke test used anonymous HTTPS API reads and previously fetched Git objects, without a model endpoint or GitHub write token. At the tested PR head, a test containing a deliberately sensitive-looking credential fixture was correctly omitted by the existing privacy filter. The gate and report renderer are also tested with deterministic synthetic artifacts and loopback transport. No GitHub Actions were used to validate the release.
+
+Environment: Python 3.12.16, Git 2.56.1. Reproduce with the commands in [README](../README.md) and [evaluation protocol](../evaluation/README.md). An actual provider quality assessment, independent adjudication and authorized remote PR review publication remain external acceptance tests, not claims of this engineering release. Structural retrieval is heuristic rather than compiler-grade resolution; privacy filtering is best-effort and explicit approval remains necessary for transmitting source.

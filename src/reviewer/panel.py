@@ -171,7 +171,7 @@ def run_panel(repo, base, head, model, *, roles=DEFAULT_ROLES, strategy="context
               max_chars=24000, max_context_chars=6000, syntax_aware=False,
               include_callers=False, include_tests=False, test_depth=1,
               max_requests=100, max_output_tokens=2048, max_investigations=32,
-              lexical_context=False, explore_rounds=0):
+              lexical_context=False, explore_rounds=0, structured_context=False):
     roles = tuple(roles)
     if not roles or len(set(roles)) != len(roles) or any(r not in ROLES for r in roles):
         raise ValueError("Select distinct known specialist roles")
@@ -189,6 +189,8 @@ def run_panel(repo, base, head, model, *, roles=DEFAULT_ROLES, strategy="context
         raise ValueError("Exploration requires context strategy and 0 to 4 rounds")
     if type(lexical_context) is not bool or (lexical_context and strategy != "context"):
         raise ValueError("Lexical context requires context strategy")
+    if type(structured_context) is not bool or (structured_context and strategy != "context"):
+        raise ValueError("Structured context requires context strategy")
     base, head = revision(repo, base), revision(repo, head)
     diff = changes(repo, base, head)
     limits = dict(max_chars=max_chars, max_context_chars=max_context_chars,
@@ -203,7 +205,7 @@ def run_panel(repo, base, head, model, *, roles=DEFAULT_ROLES, strategy="context
         context = None
         if strategy == "context" or syntax_aware:
             context = RepositoryContext(repo, base, head, max_context_chars, include_callers=include_callers,
-                                        include_tests=include_tests, test_depth=test_depth, lexical=lexical_context)
+                                        include_tests=include_tests, test_depth=test_depth, lexical=lexical_context, structured=structured_context)
         report = review(diff, specialist, max_chars, strategy=strategy, context=context,
                         syntax_aware=syntax_aware, verify_citations=True)
         inputs.update({(role, *key): value for key, value in specialist.inputs.items()})
@@ -317,7 +319,7 @@ def main():
                        include_tests=args.include_tests, test_depth=args.test_depth or 1,
                        max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
                        max_investigations=args.max_investigations, lexical_context=args.lexical_context,
-                       explore_rounds=args.explore_rounds)
+                       explore_rounds=args.explore_rounds, structured_context=args.structured_context)
     print(json.dumps(dict(model=args.model, **report), indent=2))
     return 0 if report["complete"] else 2
 

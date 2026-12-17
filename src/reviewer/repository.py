@@ -47,6 +47,8 @@ class RepositoryReader:
         self.trees = {}
         self.blobs = {}
         self.searches = 0
+        self.structures = {}
+        self.structural_scans = 0
 
     def tree(self, side):
         if side not in self.refs:
