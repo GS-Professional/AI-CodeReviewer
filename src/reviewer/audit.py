@@ -36,6 +36,16 @@ def _replay_chunks(change, row, limit):
 
 def audit_report(repo, report, *, require_chunk_replay=False, replay_review=False):
     """Check cited source and recorded coverage; not model reasoning or authenticity."""
+    if report.get("mode") == "specialist-panel":
+        from .panel import validate_panel
+        validate_panel(report)
+        passes = [audit_report(repo, p["report"], require_chunk_replay=require_chunk_replay,
+                               replay_review=replay_review) for p in report["passes"]]
+        return dict(mode="panel-source-integrity", report_sha256=fingerprint(report),
+                    base=report["base"], head=report["head"], complete_review=report["complete"],
+                    checked_anchors=sum(p["checked_anchors"] for p in passes),
+                    checked_support=sum(p["checked_support"] for p in passes),
+                    inference_requests=0, passes=passes)
     if report.get("verify_citations") is not True:
         raise ValueError("Report was not generated with citation verification")
     strategy = report.get("strategy")

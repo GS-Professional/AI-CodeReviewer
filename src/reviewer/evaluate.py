@@ -10,6 +10,7 @@ from .options import add_review_options, validate_strategy
 from .model import HTTPModel
 from .metrics import score
 from .identity import fingerprint
+from .panel import run_panel, DEFAULT_ROLES
 
 class NoFindingsControl:
     """Deterministic negative comparator, never an inference model."""
@@ -57,16 +58,28 @@ def prepare(cases, repositories: Path):
 
 def evaluate(cases, repositories: Path, model, max_chars=24000, *,
              strategy="diff", max_context_chars=6000, syntax_aware=False, include_callers=False,
-             include_tests=False, test_depth=1, verify_citations=False):
+             include_tests=False, test_depth=1, verify_citations=False,
+             panel=False, roles=DEFAULT_ROLES, max_requests=100, max_investigations=32, max_output_tokens=2048):
     if test_depth != 1 and not include_tests:
         raise ValueError("Test depth requires test retrieval")
     if include_tests and strategy != "context":
         raise ValueError("Test retrieval requires context review")
     if include_callers and strategy != "context":
         raise ValueError("Caller retrieval requires context review")
+    if panel and not verify_citations:
+        raise ValueError("Panel evaluation requires citation verification")
     rows = []
     for case, expected, diff in prepare(cases, repositories):
         ident, base, head = case["id"], case["base"], case["head"]
+        if panel:
+            report = run_panel(repositories / case["repository"], base, head, model, roles=roles,
+                               strategy=strategy, max_chars=max_chars, max_context_chars=max_context_chars,
+                               syntax_aware=syntax_aware, include_callers=include_callers,
+                               include_tests=include_tests, test_depth=test_depth, max_requests=max_requests,
+                               max_investigations=max_investigations, max_output_tokens=max_output_tokens)
+            predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
+            rows.append({"id": ident, "score": score(expected, predicted), **report})
+            continue
         context = None
         if strategy == "context" or syntax_aware:
             context = RepositoryContext(repositories / case["repository"], base, head, max_context_chars,
@@ -79,7 +92,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
     if not rows:
         raise ValueError("Empty benchmark")
     tp, fp, fn = (sum(row["score"][k] for row in rows) for k in ("tp", "fp", "fn"))
-    return {"strategy": strategy, "verify_citations": verify_citations,
+    return {"review_mode": "panel" if panel else "single", "strategy": strategy, "verify_citations": verify_citations,
             "syntax_aware": syntax_aware, "include_callers": include_callers,
             "include_tests": include_tests, "test_depth": test_depth if include_tests else None,
             "max_chars": max_chars, "max_context_chars": max_context_chars,
@@ -101,13 +114,21 @@ def main():
     modes.add_argument("--no-findings-control", action="store_true")
     p.add_argument("--max-requests", type=int, default=100)
     p.add_argument("--max-output-tokens", type=int, default=2048)
+    p.add_argument("--panel", action="store_true")
+    p.add_argument("--roles", nargs="+", choices=DEFAULT_ROLES, default=DEFAULT_ROLES)
+    p.add_argument("--max-investigations", type=int, default=32)
     add_review_options(p)
     p.add_argument("--allow-send-code", action="store_true")
     a = p.parse_args()
+    if a.panel:
+        if a.preflight:
+            p.error("--panel is a review mode, not preflight")
+        a.verify_citations = True
     validate_strategy(p, a, offline=a.preflight or a.no_findings_control)
     options = dict(strategy=a.strategy, max_context_chars=a.max_context_chars, syntax_aware=a.syntax_aware,
                    include_callers=a.include_callers, include_tests=a.include_tests, test_depth=a.test_depth or 1,
-                   verify_citations=a.verify_citations)
+                   verify_citations=a.verify_citations, panel=a.panel, roles=a.roles,
+                   max_requests=a.max_requests, max_investigations=a.max_investigations, max_output_tokens=a.max_output_tokens)
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)
