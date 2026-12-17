@@ -188,3 +188,17 @@ python -m reviewer.compare ./generated-benchmark/manifest.json diff.json context
 ```
 
 Comparison validates manifest and revision bindings and recomputes exact-location metrics from findings rather than trusting stored scores. It reports all cases and the subset completed by every supplied run. For complete clean cases it reports the alert rate; for complete pairs it counts a success when all labelled locations are found in the buggy change and the clean change receives no alerts. These are proxy measures, not semantic defect adjudication. A clean alert may be a genuine unlabelled issue. Whole-run usage and elapsed case times are reported without attributing token usage to the common subset. The human adjudication workflow remains necessary for model-quality claims.
+
+
+## Specialist-panel comparison
+
+Use the same pinned manifest and model configuration for the single-pass and panel experiments. Add `--panel` to the evaluation command; citation verification is mandatory in this mode. `--roles` selects the perspectives and `--max-investigations` bounds critique batches per case. The HTTP adapter shares its attempt budget across the benchmark; each case also has a bounded logical-call counter. A no-findings control remains available without inference.
+
+```sh
+python -m reviewer.evaluate ./generated-benchmark/manifest.json \
+  --repositories ./generated-benchmark/repos --panel --strategy context \
+  --no-findings-control > panel-control.json
+python -m reviewer.compare ./generated-benchmark/manifest.json context-control.json panel-control.json
+```
+
+Score supported panel suggestions with the same exact-location proxy; the full per-role reports and unsupported groups are available for human analysis. Compare complete and incomplete cases without conflating patch coverage and investigation completion. No synthetic control establishes live model performance.

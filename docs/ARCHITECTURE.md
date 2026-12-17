@@ -140,7 +140,7 @@ The reviewer replaces the quote fields with a `citations` object. Its `patch_sha
 
 ## Remaining work
 
-Large functions and edits in separate hunks may still span several requests. Future work includes broader language support, independently verified held-out cases, model comparisons, specialized review agents, semantic checks on defect claims, semantic deduplication and GitHub integration.
+Large functions and edits in separate hunks may still span several requests. Open research and deployment work includes broader language support, independently verified held-out cases, live model comparisons, more flexible evidence retrieval and actual GitHub publication validation.
 
 ## Offline source-integrity audit
 
@@ -149,3 +149,33 @@ Run `python -m reviewer.audit review.json --repo /path/to/repo` for a citation-e
 ### Full offline review replay
 
 Run `python -m reviewer.audit review.json --repo /path/to/repo --replay-review --require-chunk-replay` to regenerate the entire review plan and repository context from the same pinned revisions and recorded CLI configuration. The replay calls the existing review engine with a local control returning an empty array, not a network model. The control checks every cited anchor against the regenerated initial request's patch. It compares ordered coverage, skip reasons, chunk digests and sizes, syntax decisions, context metadata and notes, and caller scan statistics, including files with no findings. Model response errors and retries are not replayed; the recorded completion flag must agree with recorded file statuses. The audit reports `replayed_units` and `replayed_context_snippets`; mismatched input metadata fails closed. With full replay enabled, AST-adjusted chunks can satisfy `--require-chunk-replay`. Use the same implementation, parser/runtime and Git configuration as the original review: parser timeouts and different versions can cause replay mismatches. This is a reproducibility check using the same code, not independent proof of the planner's correctness, provider receipt, prompt authenticity or finding accuracy.
+
+
+## Specialist orchestration and investigation
+
+`reviewer.panel` resolves immutable revisions once and runs the existing citation-enabled review pipeline for each selected perspective. Each pass has independent coverage and retrieval state. A logical-request counter and the HTTP adapter's attempt limit are shared, rather than multiplied by role. The source-input cache retains at most 16 MiB of serialized evidence per role. Missing cached evidence or exhausted budgets produce unverified claims, not silently confirmed claims.
+
+The aggregator groups only the same path, side, line, category and whitespace-normalized message. It retains role/index occurrences and selects a representative at the highest recorded severity without altering any original report. The investigator groups candidates by original input fingerprint and changed anchor, submits groups of at most eight, and requires one strict verdict per candidate. Supported, rejected, uncertain and duplicate are distinct states. A duplicate must reference a supported candidate in the same batch; it cannot reference itself or form a cycle. Invalid responses fail closed. Different anchors are never merged semantically. This is intentionally a bounded two-stage agentic workflow, not general-purpose autonomous exploration.
+
+The panel report has three layers: original per-role reports, candidate groups with verdicts and supported findings. A panel can be incomplete because patch coverage failed or an investigation was not completed. A completed panel can still have uncertain findings. Neither citation checking nor an LLM second opinion establishes semantic truth. Offline audit validates representative provenance and all original citation-enabled passes and can replay their planning with no inference. It cannot authenticate the investigator's verdicts.
+
+## Pull-request delivery and trust boundaries
+
+```mermaid
+flowchart LR
+    A["Local report"] --> B["Offline audit and replay"]
+    C["Live PR metadata"] --> D["Match merge base and head"]
+    B --> D
+    D --> E["Match changed anchors to PR patches"]
+    E --> F["Fingerprint preview"]
+    F --> G{"User approves exact hash?"}
+    G -->|No| H["No write"]
+    G -->|Yes| I["Check prior review and live refs"]
+    I --> J["One pinned COMMENT review"]
+```
+
+The GitHub client uses the fixed HTTPS API origin, bounded responses and pagination, no redirect and no automatic write retry. The preview is read-only; publishing requires a matching SHA-256 from the exact preview and an explicit switch. Only an open, non-draft PR and a consistent complete citation-enabled report are accepted. Local merge-base resolution must yield exactly the report's base. Each proposed comment must map to the live PR path, side, line and verified source-line digest. Renamed and unmappable files fail closed when a comment targets them. Model text is escaped and mentions neutralized; best-effort sensitive-content checks supplement, but do not replace, manual review.
+
+A report fingerprint is embedded in the submitted review summary to detect an earlier submission. There is no guarantee of exactly-once delivery across concurrent clients or races; after a network failure inspect the PR before retrying. The review uses COMMENT and a pinned commit ID, without modifying source, approving a PR or requesting changes. Credentials are read from the environment and never written to report files.
+
+Developer feedback binds each judgment to the exact report hash, finding index and finding hash. It requires one nonblank rationale per emitted finding and distinguishes valid, false positive, uncertain and duplicate judgments. This is an offline human label workflow, not automated learning or a recall measurement.

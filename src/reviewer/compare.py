@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from .identity import fingerprint
+from .panel import validate_panel
 
 
 def _location(item):
@@ -34,7 +35,9 @@ def _index(manifest, report):
         row = rows[case["id"]]
         if any(row[key] != case[key] for key in ("base", "head")):
             raise ValueError("Report revision mismatch")
-        if type(row["complete"]) is not bool or row["complete"] != all(f["status"] == "reviewed" for f in row["coverage"]):
+        if row.get("mode") == "specialist-panel":
+            validate_panel(row)
+        elif type(row["complete"]) is not bool or row["complete"] != all(f["status"] == "reviewed" for f in row["coverage"]):
             raise ValueError("Inconsistent completion status")
         coverage = {f["path"]: f["status"] for f in row["coverage"]}
         if len(coverage) != len(row["coverage"]):
