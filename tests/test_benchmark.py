@@ -1,5 +1,6 @@
 import json
 import tempfile
+import shutil
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -40,3 +41,14 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unexpected oracle result"):
                 build(root)
             self.assertFalse((root / "manifest.json").exists())
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("g++"), "Optional multilingual toolchains unavailable")
+    def test_multilingual_oracles(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("reviewer.benchmark.FIXTURES", ()):
+            root = Path(tmp) / "multi"
+            result = build(root, multilingual=True)
+            self.assertEqual(result["cases"], 8)
+            self.assertEqual(result["oracle_checks"], 12)
+            manifest = json.loads((root / "manifest.json").read_text())
+            self.assertEqual({Path(c["expected"][0]["path"]).suffix for c in manifest if c["expected"]},
+                             {".js", ".hpp"})

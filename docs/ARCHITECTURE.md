@@ -155,7 +155,7 @@ Run `python -m reviewer.audit review.json --repo /path/to/repo --replay-review -
 
 `reviewer.panel` resolves immutable revisions once and runs the existing citation-enabled review pipeline for each selected perspective. Each pass has independent coverage and retrieval state. A logical-request counter and the HTTP adapter's attempt limit are shared, rather than multiplied by role. The source-input cache retains at most 16 MiB of serialized evidence per role. Missing cached evidence or exhausted budgets produce unverified claims, not silently confirmed claims.
 
-The aggregator groups only the same path, side, line, category and whitespace-normalized message. It retains role/index occurrences and selects a representative at the highest recorded severity without altering any original report. The investigator groups candidates by original input fingerprint and changed anchor, submits groups of at most eight, and requires one strict verdict per candidate. Supported, rejected, uncertain and duplicate are distinct states. A duplicate must reference a supported candidate in the same batch; it cannot reference itself or form a cycle. Invalid responses fail closed. Different anchors are never merged semantically. This is intentionally a bounded two-stage agentic workflow, not general-purpose autonomous exploration.
+The aggregator groups only the same path, side, line, category and whitespace-normalized message. It retains role/index occurrences and selects a representative at the highest recorded severity without altering any original report. The investigator groups candidates by original input fingerprint and changed anchor, submits groups of at most eight, and requires one strict verdict per candidate. Supported, rejected, uncertain and duplicate are distinct states. A duplicate must reference a supported candidate in the same batch; it cannot reference itself or form a cycle. Invalid responses fail closed. Different anchors are never merged semantically. This is intentionally bounded; the opt-in model-directed source reader described below extends the two-stage workflow without executing code.
 
 The panel report has three layers: original per-role reports, candidate groups with verdicts and supported findings. A panel can be incomplete because patch coverage failed or an investigation was not completed. A completed panel can still have uncertain findings. Neither citation checking nor an LLM second opinion establishes semantic truth. Offline audit validates representative provenance and all original citation-enabled passes and can replay their planning with no inference. It cannot authenticate the investigator's verdicts.
 
@@ -179,3 +179,42 @@ The GitHub client uses the fixed HTTPS API origin, bounded responses and paginat
 A report fingerprint is embedded in the submitted review summary to detect an earlier submission. There is no guarantee of exactly-once delivery across concurrent clients or races; after a network failure inspect the PR before retrying. The review uses COMMENT and a pinned commit ID, without modifying source, approving a PR or requesting changes. Credentials are read from the environment and never written to report files.
 
 Developer feedback binds each judgment to the exact report hash, finding index and finding hash. It requires one nonblank rationale per emitted finding and distinguishes valid, false positive, uncertain and duplicate judgments. This is an offline human label workflow, not automated learning or a recall measurement.
+
+
+## Tool-directed repository investigation (v0.3)
+
+The model receives the original candidate batch and initially supplied source, then can return a structured request for exactly one of three operations:
+
+| Operation | Inputs | Bound |
+| --- | --- | --- |
+| list_files | side, path substring | 32 eligible paths |
+| read_lines | side, path, start, end | 60 physical lines |
+| search_symbol | side, exact identifier, nearby path | 16 files scanned and up to six result snippets |
+
+Every operation resolves LEFT or RIGHT to a pinned Git commit, looks up a regular tracked blob in a bounded tree listing, and reads by its immutable object ID. It cannot access symlinks, absolute paths, parent traversal, working-tree files, excluded directories, known-sensitive paths or blobs that fail the sensitive-text filter. The extension allowlist covers common source and configuration formats. This filter is best-effort; using context or exploration still requires explicit source transmission permission.
+
+Each reader retains at most 64 blobs of at most 256 KiB; at most 128 symbol searches are permitted. Each response is bounded to about 12,000 serialized characters. The investigation permits at most four extra tool rounds per batch and 128 tool calls globally, additionally limited by the shared model request budget. No tool choice permits arbitrary commands, network access, execution, file writes or changes to the candidate anchors. Malformed verdicts, exhausted rounds and invalid citations cannot promote candidates.
+
+The agent's final verdict may include exact references to additional tool output: step, snippet, absolute line and quote. Each quote must match what was returned; reports store the hash, not the separate quote. A verdict can use original evidence with no additional citations. The trace records batch IDs, each tool request, response fingerprints and checked additional citation digests. Offline audit replays those operations in order with the same bounded reader and compares exact results and citations; it does not rerun inference or authenticate the model's reasoning.
+
+```mermaid
+flowchart TD
+    A["Validated candidate batch"] --> B["Investigator"]
+    B --> C{"Structured response"}
+    C -->|Source request| D["Validate tool and budget"]
+    D --> E["Read pinned Git blob"]
+    E --> F["Bounded result and trace digest"]
+    F --> B
+    C -->|Final verdicts| G["Validate citations and verdict IDs"]
+    G --> H["Supported or unsupported claims"]
+    C -->|Invalid or exhausted| I["Unverified claims"]
+    F --> J["Offline evidence replay"]
+```
+
+## Additional language-neutral context
+
+Opt-in lexical retrieval works with non-Python files: changed-line windows are selected on both revisions, then a few identifiers from changed lines are searched across nearby eligible source files. All snippets share the existing per-request context character and snippet limits. Role names are lexical_window and lexical_reference to avoid implying a semantic call edge. Python continues using its AST-based retrieval. The selected text and metadata are revision-pinned; full offline review replay reconstructs them. Identifier matching cannot determine dispatch, scope or whether a statement executes. Dedicated language-specific semantic indexes are beyond this version.
+
+## PR snapshot workflow
+
+The read-only `ai-review-pr` command obtains the open non-draft PR base tip and head, requires their objects and a unique merge base in the trusted local clone, runs the panel and checks the same snapshot after inference. It never fetches, checks out or executes a PR. The report binds the repository, PR number and both tips, which the publisher rechecks. The preview checks the reported GitHub file count, so an incomplete file listing cannot silently pass. A stable content fingerprint over the pinned head and sorted comments complements the report-specific marker, preventing sequential duplicate submissions from regenerated reports with identical proposed comments. Concurrent publication remains a race; no remote approval or merge is ever issued.

@@ -73,8 +73,7 @@ def _findings(repo, report):
         audit_report(repo, report, replay_review=True, require_chunk_replay=True)
         return report["findings"]
     selected = validate_panel(report)
-    for p in report["passes"]:
-        audit_report(repo, p["report"], replay_review=True, require_chunk_replay=True)
+    audit_report(repo, report, replay_review=True, require_chunk_replay=True)
     return selected
 
 
@@ -96,7 +95,11 @@ def _plain(value):
 
 def prepare(repo, report, api, repository, number):
     """Read-only preview, tied to the live PR and audited local source."""
-    base_tip, head = _pr_refs(api.pr(), repository, number)
+    pr = api.pr()
+    base_tip, head = _pr_refs(pr, repository, number)
+    binding = report.get("pull_request")
+    if binding is not None and binding != dict(repository=repository.lower(), number=number, base_tip=base_tip, head=head):
+        raise ValueError("Report is bound to a different PR snapshot")
     if head != report["head"]:
         raise ValueError("PR head changed")
     merge_bases = git(repo, "merge-base", "--all", base_tip, head).decode().splitlines()
@@ -110,6 +113,9 @@ def prepare(repo, report, api, repository, number):
         if row["filename"] in files:
             raise ValueError("Duplicate PR file")
         files[row["filename"]] = row
+    count = pr.get("changed_files")
+    if count is not None and (type(count) is not int or count != len(files)):
+        raise ValueError("PR file list is incomplete")
     comments, seen = [], set()
     for item in findings:
         f = Finding.parse({k: v for k, v in item.items() if k != "citations"})
@@ -130,12 +136,15 @@ def prepare(repo, report, api, repository, number):
                              body=f"**AI review suggestion ({f.severity}, {f.category})**\n\n"
                                   + _plain(f.message) + "\n\nEvidence: " + _plain(f.evidence)))
     report_hash = fingerprint(report)
+    comments.sort(key=lambda c: (c["path"], c["side"], c["line"], c["body"]))
+    review_key = fingerprint(dict(head=head, comments=comments))
     payload = dict(commit_id=head, event="COMMENT",
                    body=f"AI-CodeReviewer: {len(comments)} evidence-linked suggestion(s). "
                         "Model-generated; human review required.\n\n"
-                        f"<!-- ai-codereviewer:{report_hash} -->", comments=comments)
+                        f"<!-- ai-codereviewer:{report_hash} -->\n"
+                        f"<!-- ai-codereviewer-content:{review_key} -->", comments=comments)
     plan = dict(repository=repository, number=number, base_tip=base_tip, head=head,
-                report_sha256=report_hash, payload=payload)
+                report_sha256=report_hash, review_key=review_key, payload=payload)
     return dict(plan, plan_sha256=fingerprint(plan))
 
 
@@ -145,8 +154,14 @@ def publish(api, plan, approved_sha):
         raise ValueError("Approved preview fingerprint does not match")
     if not plan["payload"]["comments"]:
         raise ValueError("No comments to publish")
+    payload = plan["payload"]
+    if payload.get("event") != "COMMENT" or payload.get("commit_id") != plan["head"]:
+        raise ValueError("Invalid review payload")
     marker = f"<!-- ai-codereviewer:{plan['report_sha256']} -->"
-    if any(marker in (r.get("body") or "") for r in api.reviews()):
+    content = f"<!-- ai-codereviewer-content:{plan['review_key']} -->"
+    if plan["review_key"] != fingerprint(dict(head=plan["head"], comments=payload["comments"])) or any(m not in payload["body"] for m in (marker, content)):
+        raise ValueError("Invalid review fingerprint")
+    if any(any(m in (r.get("body") or "") for m in (marker, content)) for r in api.reviews()):
         raise ValueError("Report already published; inspect existing reviews")
     if _pr_refs(api.pr(), plan["repository"], plan["number"]) != (plan["base_tip"], plan["head"]):
         raise ValueError("PR changed since preview")
