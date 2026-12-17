@@ -1,0 +1,147 @@
+[
+  {
+    "id": "jinja-cache-source-lookup",
+    "repository": "jinja",
+    "base": "b7d13f278753d057bb3765b4d4a672c351d88bf3",
+    "head": "6671b973e6de5abc46829a27fd3bbb989d68ca3a",
+    "expected": [
+      {
+        "path": "jinja2/environment.py",
+        "side": "RIGHT",
+        "line": 761,
+        "defect_id": "cache-source-lookup"
+      }
+    ],
+    "kind": "historical-introduction"
+  },
+  {
+    "id": "jinja-unhashable-fields",
+    "repository": "jinja",
+    "base": "148a19138c197233cbd3a2cb1f543d468479f1bc",
+    "head": "60293416db69782fd048a7820667afa4ae7c423b",
+    "expected": [
+      {
+        "path": "src/jinja2/nodes.py",
+        "side": "RIGHT",
+        "line": 221,
+        "defect_id": "unhashable-fields"
+      }
+    ],
+    "kind": "historical-introduction"
+  },
+  {
+    "id": "jinja-context-alias-mutation",
+    "repository": "jinja",
+    "base": "147bd571ad914579b0f40bae53aac33d35ef972e",
+    "head": "d67f0fd4cc2a4af08f51f4466150d49da7798729",
+    "expected": [
+      {
+        "path": "jinja2/runtime.py",
+        "side": "RIGHT",
+        "line": 178,
+        "defect_id": "context-alias-mutation"
+      }
+    ],
+    "kind": "historical-introduction"
+  },
+  {
+    "id": "requests-nested-hook-list-reverse",
+    "repository": "requests",
+    "base": "4dd3d1a1a2534f2996a368ebe26114bf974e15f9",
+    "head": "a0df2cbb10419037d11d04352b3175405ab52941",
+    "expected": [
+      {
+        "path": "requests/models.py",
+        "side": "RIGHT",
+        "line": 466,
+        "defect_id": "nested-hook-list"
+      }
+    ],
+    "pair": "requests-nested-hook-list",
+    "kind": "buggy"
+  },
+  {
+    "id": "requests-nested-hook-list-fix",
+    "repository": "requests",
+    "base": "a0df2cbb10419037d11d04352b3175405ab52941",
+    "head": "4dd3d1a1a2534f2996a368ebe26114bf974e15f9",
+    "expected": [],
+    "pair": "requests-nested-hook-list",
+    "kind": "clean"
+  },
+  {
+    "id": "requests-binary-body-conversion-reverse",
+    "repository": "requests",
+    "base": "fc8fa1aa265bb14d59c68eb68a179bce17953967",
+    "head": "5f7a3a74aab1625c2bb65f643197ee885e3da576",
+    "expected": [
+      {
+        "path": "requests/models.py",
+        "side": "RIGHT",
+        "line": 84,
+        "defect_id": "binary-body-conversion"
+      }
+    ],
+    "pair": "requests-binary-body-conversion",
+    "kind": "buggy"
+  },
+  {
+    "id": "requests-binary-body-conversion-fix",
+    "repository": "requests",
+    "base": "5f7a3a74aab1625c2bb65f643197ee885e3da576",
+    "head": "fc8fa1aa265bb14d59c68eb68a179bce17953967",
+    "expected": [],
+    "pair": "requests-binary-body-conversion",
+    "kind": "clean"
+  },
+  {
+    "id": "werkzeug-multidict-interop-reverse",
+    "repository": "werkzeug",
+    "base": "0fff5272c481d71b991dff296adb960f674a512a",
+    "head": "40dc95b5474d9b804e598d67de060df6e63160ee",
+    "expected": [
+      {
+        "path": "src/werkzeug/datastructures.py",
+        "side": "LEFT",
+        "line": 362,
+        "defect_id": "multidict-interop"
+      }
+    ],
+    "pair": "werkzeug-multidict-interop",
+    "kind": "buggy"
+  },
+  {
+    "id": "werkzeug-multidict-interop-fix",
+    "repository": "werkzeug",
+    "base": "40dc95b5474d9b804e598d67de060df6e63160ee",
+    "head": "0fff5272c481d71b991dff296adb960f674a512a",
+    "expected": [],
+    "pair": "werkzeug-multidict-interop",
+    "kind": "clean"
+  },
+  {
+    "id": "jinja-chainable-markup-reverse",
+    "repository": "jinja",
+    "base": "8afc7e57c94bca530c0094e3cdbdbd8b4a1a5541",
+    "head": "e68d9b870536d1d019b6f26750d4c68a89df25e3",
+    "expected": [
+      {
+        "path": "jinja2/runtime.py",
+        "side": "LEFT",
+        "line": 772,
+        "defect_id": "chainable-markup"
+      }
+    ],
+    "pair": "jinja-chainable-markup",
+    "kind": "buggy"
+  },
+  {
+    "id": "jinja-chainable-markup-fix",
+    "repository": "jinja",
+    "base": "e68d9b870536d1d019b6f26750d4c68a89df25e3",
+    "head": "8afc7e57c94bca530c0094e3cdbdbd8b4a1a5541",
+    "expected": [],
+    "pair": "jinja-chainable-markup",
+    "kind": "clean"
+  }
+]

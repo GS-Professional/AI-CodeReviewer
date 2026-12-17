@@ -213,8 +213,32 @@ flowchart TD
 
 ## Additional language-neutral context
 
-Opt-in lexical retrieval works with non-Python files: changed-line windows are selected on both revisions, then a few identifiers from changed lines are searched across nearby eligible source files. All snippets share the existing per-request context character and snippet limits. Role names are lexical_window and lexical_reference to avoid implying a semantic call edge. Python continues using its AST-based retrieval. The selected text and metadata are revision-pinned; full offline review replay reconstructs them. Identifier matching cannot determine dispatch, scope or whether a statement executes. Dedicated language-specific semantic indexes are beyond this version.
+Opt-in lexical retrieval works with non-Python files: changed-line windows are selected on both revisions, then a few identifiers from changed lines are searched across nearby eligible source files. All snippets share the existing per-request context character and snippet limits. Role names are lexical_window and lexical_reference to avoid implying a semantic call edge. Python continues using its AST-based retrieval. The selected text and metadata are revision-pinned; full offline review replay reconstructs them. Identifier matching cannot determine dispatch, scope or whether a statement executes. The optional v1.0 structural index provides conservative declaration and call candidates, described below. Full compiler-grade semantic resolution remains outside scope.
 
 ## PR snapshot workflow
 
-The read-only `ai-review-pr` command obtains the open non-draft PR base tip and head, requires their objects and a unique merge base in the trusted local clone, runs the panel and checks the same snapshot after inference. It never fetches, checks out or executes a PR. The report binds the repository, PR number and both tips, which the publisher rechecks. The preview checks the reported GitHub file count, so an incomplete file listing cannot silently pass. A stable content fingerprint over the pinned head and sorted comments complements the report-specific marker, preventing sequential duplicate submissions from regenerated reports with identical proposed comments. Concurrent publication remains a race; no remote approval or merge is ever issued.
+The read-only `ai-review-pr` command obtains the open PR base tip and head (including drafts for read-only review), requires their objects and a unique merge base in the trusted local clone, runs the panel and checks the same snapshot after inference. It never fetches, checks out or executes a PR. The report binds the repository, PR number and both tips, which the publisher rechecks. Public API reads may be anonymous; preview and publication reject draft PRs and all writes require an authorized token. The preview checks the reported GitHub file count, so an incomplete file listing cannot silently pass. A stable content fingerprint over the pinned head and sorted comments complements the report-specific marker, preventing sequential duplicate submissions from regenerated reports with identical proposed comments. Concurrent publication remains a race; no remote approval or merge is ever issued.
+
+## v1.0 structured context and acceptance workflow
+
+`--structured-context` extends non-Python context selection using a bounded balanced-token scanner. Comments and ordinary literals are excluded from declaration/call matching. Supported shapes include named JavaScript/TypeScript functions, arrow functions, simple methods and C-family function definitions. Unsupported nesting and lexical forms fall back to bounded lexical evidence. Definition and call candidates are named as such; they do not imply resolved dispatch, types, overloads or execution. Python still uses its existing AST index. Source access, candidate scan counts, snippet limits, immutable provenance, explicit source-transmission consent and full offline replay apply to both indexes.
+
+```mermaid
+flowchart TD
+    A["Pinned source and diff"] --> B{"Language and context mode"}
+    B -->|Python| C["AST context"]
+    B -->|Supported structural mode| D["Balanced-token candidate index"]
+    B -->|Lexical mode or fallback| E["Bounded lexical windows"]
+    C --> F["Shared bounded evidence"]
+    D --> F
+    E --> F
+    F --> G["Citation-verified review"]
+    G --> H["JSON and offline replay"]
+    H --> I["Markdown and severity policy"]
+    H --> J["Evaluation + independent judgments"]
+    J --> K["Empirical quality gate"]
+```
+
+The Markdown renderer validates panel grouping and immutable revisions before describing coverage and findings. It never calls an endpoint or writes to GitHub. Its optional severity exit policy applies only to complete reports and supported findings.
+
+The release-quality gate recomputes known-defect recall and adjudicated unique useful-finding rate from report-bound judgment artifacts. It checks the provided manifest fingerprints, completion coverage, sample thresholds, repository alias/revision overlap against supplied development manifests, live-model metadata and positive request usage. An explicit independence attestation is required. It cannot authenticate provider receipts, repository identity behind arbitrary aliases or independent judgments; these remain external responsibilities. An offline control is deliberately rejected. The historical challenge adds pinned public changes without checking out or executing upstream code; the separate authored regression benchmark executes only fixed project-owned fixtures.

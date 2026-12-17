@@ -26,15 +26,20 @@ class GitHub:
     def __init__(self, repository, number, token):
         if not REPO.fullmatch(repository) or any(s in (".", "..") for s in repository.split("/")):
             raise ValueError("Invalid repository")
-        if type(number) is not int or number < 1 or not token:
-            raise ValueError("PR number and GITHUB_TOKEN required")
+        if type(number) is not int or number < 1:
+            raise ValueError("Valid PR number required")
         self.url = f"https://api.github.com/repos/{repository}/pulls/{number}"
-        self.headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+        self.token = token
+        self.headers = {"Accept": "application/vnd.github+json",
                         "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json",
                         "User-Agent": "AI-CodeReviewer"}
+        if token:
+            self.headers["Authorization"] = "Bearer " + token
         self.opener = build_opener(NoRedirect())
 
     def request(self, suffix="", payload=None):
+        if payload is not None and not self.token:
+            raise ValueError("GITHUB_TOKEN required for publication")
         body = None if payload is None else json.dumps(payload).encode()
         with self.opener.open(Request(self.url + suffix, data=body, headers=self.headers), timeout=30) as response:
             data = response.read(16 * 1024 * 1024 + 1)
@@ -77,10 +82,10 @@ def _findings(repo, report):
     return selected
 
 
-def _pr_refs(pr, repository, number):
+def _pr_refs(pr, repository, number, *, allow_draft=False):
     if (pr["number"] != number or pr["base"]["repo"]["full_name"].lower() != repository.lower()
-            or pr["state"] != "open" or pr.get("draft") is True):
-        raise ValueError("PR must be the requested open, non-draft pull request")
+            or pr["state"] != "open" or (pr.get("draft") is True and not allow_draft)):
+        raise ValueError("PR must be the requested open pull request; publication requires non-draft")
     refs = pr["base"]["sha"], pr["head"]["sha"]
     if not all(isinstance(r, str) and SHA.fullmatch(r) for r in refs):
         raise ValueError("Invalid PR revision")

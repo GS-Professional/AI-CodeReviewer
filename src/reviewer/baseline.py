@@ -195,6 +195,7 @@ def review(changes: list[Change], model: Model, max_chars: int = 24000,
         coverage.append(row)
     return {"strategy": strategy, "verify_citations": verify_citations,
             **({"lexical_context": True} if strategy == "context" and getattr(context, "lexical", False) else {}),
+            **({"structured_context": True} if strategy == "context" and getattr(context, "structured", False) else {}),
             "syntax_aware": syntax_aware, "include_callers": include_callers,
             "include_tests": include_tests, "test_depth": context.test_depth if include_tests else None,
             "caller_scan": context.caller_stats() if include_callers or include_tests else {},

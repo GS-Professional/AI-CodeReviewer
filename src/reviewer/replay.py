@@ -71,11 +71,14 @@ def _run_replay(repo, report, changes, control):
     lexical = report.get("lexical_context", False)
     if type(lexical) is not bool or (lexical and strategy != "context"):
         raise ValueError("Invalid lexical context flag")
+    structured = report.get("structured_context", False)
+    if type(structured) is not bool or (structured and strategy != "context"):
+        raise ValueError("Invalid structured context flag")
     context = None
     if strategy == "context" or flags["syntax_aware"]:
         context = RepositoryContext(repo, report["base"], report["head"], context_limit,
                                     include_callers=flags["include_callers"], include_tests=flags["include_tests"],
-                                    test_depth=depth or 1, lexical=lexical)
+                                    test_depth=depth or 1, lexical=lexical, structured=structured)
     return review(changes, control, limit, strategy=strategy, context=context,
                   syntax_aware=flags["syntax_aware"], verify_citations=True, validation_attempts=1)
 

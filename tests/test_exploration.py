@@ -14,7 +14,7 @@ from reviewer.context import RepositoryContext
 from reviewer.diff import changes, iter_changed_lines, revision
 from reviewer.evaluate import evaluate, NoFindingsControl
 from reviewer.explore import execute
-from reviewer.github import prepare, publish
+from reviewer.github import GitHub, prepare, publish
 from reviewer.panel import run_panel
 from reviewer.model import HTTPModel
 from reviewer.pr import review_pr
@@ -198,6 +198,19 @@ class ExplorationTests(unittest.TestCase):
         report["pull_request"]["number"] += 1
         with self.assertRaisesRegex(ValueError, "different PR"):
             prepare(self.repo, report, self.api, "owner/repo", 5)
+
+    def test_draft_read_only_and_tokenless_write_blocked(self):
+        self.api.snapshot["draft"] = True
+        report = review_pr(self.repo, self.api, "owner/repo", 5, ToolModel(),
+                           roles=("correctness",), lexical_context=True, explore_rounds=2)
+        self.assertTrue(report["complete"])
+        with self.assertRaisesRegex(ValueError, "non-draft"):
+            prepare(self.repo, report, self.api, "owner/repo", 5)
+        self.assertEqual(self.api.posts, [])
+        anonymous = GitHub("owner/repo", 5, None)
+        self.assertNotIn("Authorization", anonymous.headers)
+        with self.assertRaisesRegex(ValueError, "GITHUB_TOKEN"):
+            anonymous.publish({"event": "COMMENT"})
 
     def test_pr_moves_during_review(self):
         api = self.api

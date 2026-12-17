@@ -61,13 +61,15 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
              strategy="diff", max_context_chars=6000, syntax_aware=False, include_callers=False,
              include_tests=False, test_depth=1, verify_citations=False,
              panel=False, roles=DEFAULT_ROLES, max_requests=100, max_investigations=32, max_output_tokens=2048,
-             lexical_context=False, explore_rounds=0):
+             lexical_context=False, explore_rounds=0, structured_context=False):
     if test_depth != 1 and not include_tests:
         raise ValueError("Test depth requires test retrieval")
     if include_tests and strategy != "context":
         raise ValueError("Test retrieval requires context review")
     if include_callers and strategy != "context":
         raise ValueError("Caller retrieval requires context review")
+    if structured_context and strategy != "context":
+        raise ValueError("Structured context requires context strategy")
     if lexical_context and strategy != "context":
         raise ValueError("Lexical context requires context strategy")
     if explore_rounds and (not panel or strategy != "context"):
@@ -83,7 +85,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
                                syntax_aware=syntax_aware, include_callers=include_callers,
                                include_tests=include_tests, test_depth=test_depth, max_requests=max_requests,
                                max_investigations=max_investigations, max_output_tokens=max_output_tokens,
-                               lexical_context=lexical_context, explore_rounds=explore_rounds)
+                               lexical_context=lexical_context, explore_rounds=explore_rounds, structured_context=structured_context)
             predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
             rows.append({"id": ident, "score": score(expected, predicted), **report})
             continue
@@ -91,7 +93,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
         if strategy == "context" or syntax_aware:
             context = RepositoryContext(repositories / case["repository"], base, head, max_context_chars,
                                         include_callers=include_callers, include_tests=include_tests,
-                                        test_depth=test_depth, lexical=lexical_context)
+                                        test_depth=test_depth, lexical=lexical_context, structured=structured_context)
         report = review(diff, model, max_chars, strategy=strategy, context=context, syntax_aware=syntax_aware,
                         verify_citations=verify_citations)
         predicted = {(item["path"], item["side"], item["line"]) for item in report["findings"]}
@@ -103,7 +105,7 @@ def evaluate(cases, repositories: Path, model, max_chars=24000, *,
             "syntax_aware": syntax_aware, "include_callers": include_callers,
             "include_tests": include_tests, "test_depth": test_depth if include_tests else None,
             "max_chars": max_chars, "max_context_chars": max_context_chars,
-            "lexical_context": lexical_context, "explore_rounds": explore_rounds,
+            "lexical_context": lexical_context, "structured_context": structured_context, "explore_rounds": explore_rounds,
             "manifest_sha256": fingerprint(cases), "cases": rows, "complete_cases": sum(row["complete"] for row in rows),
             "micro": {"tp": tp, "fp": fp, "fn": fn,
                       "precision": tp/(tp+fp) if tp+fp else None,
@@ -140,7 +142,7 @@ def main():
                    include_callers=a.include_callers, include_tests=a.include_tests, test_depth=a.test_depth or 1,
                    verify_citations=a.verify_citations, panel=a.panel, roles=a.roles,
                    max_requests=a.max_requests, max_investigations=a.max_investigations, max_output_tokens=a.max_output_tokens,
-                   lexical_context=a.lexical_context, explore_rounds=a.explore_rounds)
+                   lexical_context=a.lexical_context, explore_rounds=a.explore_rounds, structured_context=a.structured_context)
     cases = json.loads(a.manifest.read_text())
     if a.preflight:
         prepared = prepare(cases, a.repositories)

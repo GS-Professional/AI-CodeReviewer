@@ -12,6 +12,7 @@ from .diff import Change, GitOutputLimit, git
 from .inheritance import CallTarget, resolve_method
 from .privacy import sensitive_diff
 from .repository import RepositoryReader, lexical_context
+from .structural import structural_context
 
 MAX_BLOBS = 64
 MAX_SOURCE = 256 * 1024
@@ -85,7 +86,7 @@ def _modules(path, level, module):
 
 class RepositoryContext:
     def __init__(self, repo: Path, base: str, head: str, max_chars: int = 6000, *,
-                 include_callers=False, include_tests=False, test_depth=1, lexical=False):
+                 include_callers=False, include_tests=False, test_depth=1, lexical=False, structured=False):
         if type(test_depth) is not int or test_depth not in (1, 2) or (test_depth == 2 and not include_tests):
             raise ValueError("Test depth must be 1 or 2 and depth 2 requires test retrieval")
         if not 1 <= max_chars <= 24000:
@@ -102,7 +103,8 @@ class RepositoryContext:
         self.preferred = set()
         self.blocked = set()
         self.lexical = lexical
-        self.reader = RepositoryReader(repo, base, head) if lexical else None
+        self.structured = structured
+        self.reader = RepositoryReader(repo, base, head) if lexical or structured else None
 
     def _tree(self, ref):
         if ref not in self.trees:
@@ -366,6 +368,8 @@ class RepositoryContext:
 
     def retrieve(self, change: Change):
         if not change.path.endswith(".py"):
+            if self.structured:
+                return structural_context(self.reader, change, self.max_chars)
             if self.reader is not None:
                 return lexical_context(self.reader, change, self.max_chars)
             return [], ["unsupported_language"]

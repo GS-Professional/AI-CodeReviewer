@@ -18,14 +18,14 @@ def review_pr(repo, api, repository, number, model, **options):
     No checkout, fetch or execution of PR code. Missing objects fail closed.
     Output can be passed directly to the explicit preview/publish command.
     """
-    base_tip, head = _pr_refs(api.pr(), repository, number)
+    base_tip, head = _pr_refs(api.pr(), repository, number, allow_draft=True)
     if revision(repo, base_tip) != base_tip or revision(repo, head) != head:
         raise ValueError("PR commits missing from trusted local clone")
     bases = git(repo, "merge-base", "--all", base_tip, head).decode().splitlines()
     if len(bases) != 1:
         raise ValueError("PR requires unique merge base")
     report = run_panel(repo, bases[0], head, model, **options)
-    if _pr_refs(api.pr(), repository, number) != (base_tip, head):
+    if _pr_refs(api.pr(), repository, number, allow_draft=True) != (base_tip, head):
         raise ValueError("PR changed during review; rerun with new objects")
     report["pull_request"] = dict(repository=repository.lower(), number=number,
                                   base_tip=base_tip, head=head)
@@ -59,7 +59,7 @@ def main():
                            syntax_aware=a.syntax_aware, include_callers=a.include_callers, include_tests=a.include_tests,
                            test_depth=a.test_depth or 1, max_requests=a.max_requests, max_output_tokens=a.max_output_tokens,
                            max_investigations=a.max_investigations, lexical_context=a.lexical_context,
-                           explore_rounds=a.explore_rounds)
+                           explore_rounds=a.explore_rounds, structured_context=a.structured_context)
         print(json.dumps(dict(model=a.model, **report), indent=2))
         return 0 if report["complete"] else 2
     except Exception as exc:
